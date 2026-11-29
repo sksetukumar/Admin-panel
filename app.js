@@ -1,6 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
@@ -111,9 +112,10 @@ const STRINGS = {
     planHalf180Label: "১৮০ দিন (৳)",
     planYear365Label: "৩৬৫ দিন (৳)",
     ctrlProtectionTitle: "রিমোট সুরক্ষা ও গ্লোবাল ব্লক লিস্ট",
-    ctrlProtectionDesc: "সকল ইউজারের ডিভাইসে অতিরিক্ত ডোমেইন বা VidMate ফোর্স-ব্লক চালু করুন",
-    forceVidMateLabel: "ফোর্স VidMate ব্লক",
-    forceVidMateHint: "চালু থাকলে ইউজারের সেটিং যাই হোক, VidMate অ্যাপ সম্পূর্ণ ব্লক থাকবে",
+    ctrlProtectionDesc: "সকল ইউজারের ডিভাইসে স্থায়ী ফ্যামিলি DNS এবং গ্লোবাল ব্লক ডোমেইন পরিচালনা করুন",
+    permanentDnsLabel: "Private DNS (family.adguard-dns.com)",
+    permanentDnsHint: "VPN ছাড়া সিস্টেম Private DNS — আনইনস্টল লক অন থাকলে ফোনের সেটিংসেও Private DNS লক থাকে",
+    permanentOnBadge: "স্থায়ী চালু",
     globalDomainsLabel: "গ্লোবাল অতিরিক্ত ব্লকড ডোমেইন / কীওয়ার্ড",
     addDomain: "+ যোগ করুন",
     saveAllSettings: "সব সেটিংস সেভ করুন",
@@ -221,9 +223,10 @@ const STRINGS = {
     planHalf180Label: "180 Days (BDT)",
     planYear365Label: "365 Days (BDT)",
     ctrlProtectionTitle: "Remote Protection & Global Blocklist",
-    ctrlProtectionDesc: "Enforce global domains or force-block VidMate on all devices",
-    forceVidMateLabel: "Force VidMate Block",
-    forceVidMateHint: "Overrides local user toggle and blocks VidMate across all installs",
+    ctrlProtectionDesc: "Permanent Family DNS protection plus global extra blocked domains across all devices",
+    permanentDnsLabel: "Private DNS (family.adguard-dns.com)",
+    permanentDnsHint: "No-VPN system Private DNS — locked inside Android Settings whenever Uninstall Protection is active",
+    permanentOnBadge: "Always ON",
     globalDomainsLabel: "Global Extra Blocked Domains / Keywords",
     addDomain: "+ Add",
     saveAllSettings: "Save All Settings",
@@ -421,6 +424,17 @@ function setAuthView(view) {
   $("auth-denied").classList.toggle("hidden", view !== "denied");
 }
 
+function formatAuthError(err) {
+  const code = err?.code || "";
+  if (code === "auth/unauthorized-domain") {
+    const host = window.location.hostname || "your-site.github.io";
+    return state.lang === "bn"
+      ? `এই ডোমেইনটি (${host}) Firebase-এ অনুমোদিত নয়। Firebase Console → Authentication → Settings → Authorized domains-এ গিয়ে "${host}" যোগ করুন, তারপর আবার চেষ্টা করুন।`
+      : `Domain "${host}" is not authorized in Firebase. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains, then retry.`;
+  }
+  return err?.message || "Sign-in failed.";
+}
+
 async function handleGoogleSignIn() {
   const btn = $("btn-google-signin");
   const errEl = $("auth-error");
@@ -438,17 +452,25 @@ async function handleGoogleSignIn() {
         await signInWithRedirect(auth, provider);
         return;
       } catch (redirectErr) {
-        errEl.textContent = redirectErr?.message || "Sign-in failed.";
+        errEl.textContent = formatAuthError(redirectErr);
         errEl.classList.remove("hidden");
       }
     } else if (err?.code !== "auth/popup-closed-by-user") {
-      errEl.textContent = err?.message || "Sign-in failed.";
+      errEl.textContent = formatAuthError(err);
       errEl.classList.remove("hidden");
     }
   } finally {
     btn.disabled = false;
   }
 }
+
+getRedirectResult(auth).catch((err) => {
+  const errEl = $("auth-error");
+  if (errEl && err?.code) {
+    errEl.textContent = formatAuthError(err);
+    errEl.classList.remove("hidden");
+  }
+});
 
 async function handleSignOut() {
   stopRealtimeListeners();
@@ -931,7 +953,6 @@ function syncConfigToUI(overwriteInputs = true) {
     $("cfg-price-month30").value = String(cfg.priceMonth30 ?? 100);
     $("cfg-price-half180").value = String(cfg.priceHalfYear180 ?? 500);
     $("cfg-price-year365").value = String(cfg.priceYear365 ?? 900);
-    $("cfg-force-vidmate").checked = Boolean(cfg.forceVidMateBlock);
     state.draftDomains = [...(cfg.globalBlockedDomains || [])];
     updateCharCounters();
     renderDomainChips();
@@ -1002,7 +1023,7 @@ async function writeAppConfig(overrides = {}) {
     priceMonth30: parseInt(overrides.priceMonth30 ?? state.config.priceMonth30 ?? 100, 10),
     priceHalfYear180: parseInt(overrides.priceHalfYear180 ?? state.config.priceHalfYear180 ?? 500, 10),
     priceYear365: parseInt(overrides.priceYear365 ?? state.config.priceYear365 ?? 900, 10),
-    forceVidMateBlock: Boolean(overrides.forceVidMateBlock ?? state.config.forceVidMateBlock),
+    forceVidMateBlock: false,
     globalBlockedDomains: (overrides.globalBlockedDomains ?? state.config.globalBlockedDomains ?? [])
       .map((d) => String(d).trim().toLowerCase())
       .filter((d) => d.length >= 2 && d.length <= 120)
@@ -1036,7 +1057,6 @@ async function handleSaveFullConfig(e) {
       priceMonth30: $("cfg-price-month30").value,
       priceHalfYear180: $("cfg-price-half180").value,
       priceYear365: $("cfg-price-year365").value,
-      forceVidMateBlock: $("cfg-force-vidmate").checked,
       globalBlockedDomains: state.draftDomains
     });
     showToast(t("savedSuccess"));
@@ -1424,5 +1444,6 @@ function syncFilterChipUI(containerId, activeValue) {
 }
 
 // ===== BOOT =====
+window.__SAFESHIELD_BOOTED__ = true;
 bindEvents();
 applyLanguage();

@@ -31,7 +31,8 @@
 
       <div id="auth-loading" class="auth-state">
         <div class="spinner"></div>
-        <p data-i18n="checkingSession">সেশন যাচাই করা হচ্ছে...</p>
+        <p id="auth-loading-text" data-i18n="checkingSession">সেশন যাচাই করা হচ্ছে...</p>
+        <p id="boot-fallback-error" class="auth-error hidden"></p>
       </div>
 
       <div id="auth-signin" class="auth-state hidden">
@@ -442,19 +443,16 @@
               <div class="card-header">
                 <div>
                   <h3 class="card-title" data-i18n="ctrlProtectionTitle">রিমোট সুরক্ষা ও গ্লোবাল ব্লক লিস্ট</h3>
-                  <p class="card-desc" data-i18n="ctrlProtectionDesc">সকল ইউজারের ডিভাইসে অতিরিক্ত ডোমেইন বা VidMate ফোর্স-ব্লক চালু করুন</p>
+                  <p class="card-desc" data-i18n="ctrlProtectionDesc">সকল ইউজারের ডিভাইসে স্থায়ী ফ্যামিলি DNS এবং গ্লোবাল ব্লক ডোমেইন পরিচালনা করুন</p>
                 </div>
               </div>
 
               <div class="quick-switch-row">
                 <div>
-                  <div class="field-title" data-i18n="forceVidMateLabel">ফোর্স VidMate ব্লক</div>
-                  <div class="field-hint" data-i18n="forceVidMateHint">চালু থাকলে ইউজারের সেটিং যাই হোক, VidMate অ্যাপ সম্পূর্ণ ব্লক থাকবে</div>
+                  <div class="field-title" data-i18n="permanentDnsLabel">Private DNS (family.adguard-dns.com)</div>
+                  <div class="field-hint" data-i18n="permanentDnsHint">VPN ছাড়া সিস্টেম Private DNS — আনইনস্টল লক অন থাকলে ফোনের সেটিংসেও Private DNS লক থাকে</div>
                 </div>
-                <label class="switch">
-                  <input type="checkbox" id="cfg-force-vidmate" />
-                  <span class="slider"></span>
-                </label>
+                <span class="badge badge-success" data-i18n="permanentOnBadge">স্থায়ী চালু</span>
               </div>
 
               <div class="divider"></div>
@@ -594,6 +592,21 @@
   <!-- Toast Stack -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
+  <script>
+    window.__SAFESHIELD_BOOTED__ = false;
+    setTimeout(function () {
+      if (!window.__SAFESHIELD_BOOTED__) {
+        var box = document.getElementById("boot-fallback-error");
+        if (!box) return;
+        box.classList.remove("hidden");
+        if (window.location.protocol === "file:") {
+          box.textContent = "ফাইলটি সরাসরি ফোনে/পিসিতে (file://) ওপেন করা হয়েছে। GitHub Pages বা Firebase Hosting-এ হোস্ট করে https:// লিংক থেকে ওপেন করুন।";
+        } else {
+          box.textContent = "স্ক্রিপ্ট লোড হয়নি। নিশ্চিত করুন index.html, styles.css, app.js এবং firebase-config.js চারটি ফাইল একই ফোল্ডারে আপলোড করা আছে এবং ইন্টারনেট চালু আছে।";
+        }
+      }
+    }, 6000);
+  </script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>
