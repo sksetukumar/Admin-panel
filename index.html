@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SafeShield Admin Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Auth Gate / Login View -->
+  <div id="auth-gate" class="auth-gate">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-shield" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <path d="m9 12 2 2 4-4"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 class="auth-title" data-i18n="brandTitle">SafeShield Admin</h1>
+          <p class="auth-subtitle" data-i18n="brandSubtitle">আলাদা ওয়েব কন্ট্রোল প্যানেল</p>
+        </div>
+      </div>
+
+      <div id="auth-loading" class="auth-state">
+        <div class="spinner"></div>
+        <p data-i18n="checkingSession">সেশন যাচাই করা হচ্ছে...</p>
+      </div>
+
+      <div id="auth-signin" class="auth-state hidden">
+        <p class="auth-desc" data-i18n="signInDesc">
+          পেমেন্ট অনুমোদন, ইউজার একাউন্ট কন্ট্রোল এবং অ্যাপের লাইভ সেটিংস পরিচালনা করতে আপনার অনুমোদিত Google একাউন্ট দিয়ে সাইন ইন করুন।
+        </p>
+        <button id="btn-google-signin" class="btn btn-primary btn-lg btn-full" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path fill="#FFFFFF" d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.48-1.74 4.35-5.27 4.35-3.17 0-5.76-2.62-5.76-5.87s2.59-5.87 5.76-5.87c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.1 14.68 3.2 12.17 3.2 7.21 3.2 3.2 7.21 3.2 12.17s4.01 8.97 8.97 8.97c5.18 0 8.61-3.64 8.61-8.77 0-.59-.06-1.04-.14-1.27z"/>
+          </svg>
+          <span data-i18n="signInGoogle">Google দিয়ে সাইন ইন করুন</span>
+        </button>
+        <p id="auth-error" class="auth-error hidden"></p>
+      </div>
+
+      <div id="auth-denied" class="auth-state hidden">
+        <div class="denied-badge" data-i18n="accessDeniedTitle">প্রবেশাধিকার নেই</div>
+        <p class="auth-desc" id="denied-email-info"></p>
+        <p class="auth-hint" data-i18n="accessDeniedDesc">
+          এই ওয়েব এডমিন প্যানেলটি শুধুমাত্র অনুমোদিত এডমিন ইমেইলের জন্য সংরক্ষিত। অনুগ্রহ করে সঠিক এডমিন একাউন্ট দিয়ে পুনরায় সাইন ইন করুন।
+        </p>
+        <button id="btn-switch-account" class="btn btn-outline btn-full" type="button" data-i18n="signOutAndSwitch">
+          সাইন আউট করে অন্য একাউন্ট দিন
+        </button>
+      </div>
+
+      <div class="auth-footer">
+        <button id="btn-lang-auth" class="lang-toggle" type="button">EN</button>
+        <span class="auth-security-note" data-i18n="zeroTrustNote">Firebase Zero-Trust Rules দ্বারা সুরক্ষিত</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Admin Workspace -->
+  <div id="admin-app" class="app-shell hidden">
+    <!-- Sidebar (Desktop) -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-shield small" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <path d="m9 12 2 2 4-4"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="sidebar-brand-name">SafeShield</div>
+          <div class="sidebar-brand-sub" data-i18n="adminConsole">এডমিন কনসোল</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Primary navigation">
+        <button class="nav-item active" data-tab="overview" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+          </svg>
+          <span data-i18n="tabOverview">ওভারভিউ</span>
+        </button>
+        <button class="nav-item" data-tab="payments" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+            <line x1="2" y1="10" x2="22" y2="10"></line>
+          </svg>
+          <span data-i18n="tabPayments">পেমেন্ট</span>
+          <span id="badge-pending-sidebar" class="nav-badge hidden">0</span>
+        </button>
+        <button class="nav-item" data-tab="users" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+          <span data-i18n="tabUsers">ইউজার</span>
+        </button>
+        <button class="nav-item" data-tab="controls" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+          <span data-i18n="tabControls">অ্যাপ কন্ট্রোল</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="admin-profile-chip">
+          <div id="admin-avatar" class="avatar-circle">A</div>
+          <div class="admin-meta">
+            <div id="admin-name" class="admin-name">Admin</div>
+            <div id="admin-email" class="admin-email"></div>
+          </div>
+        </div>
+        <button id="btn-signout-desktop" class="btn btn-ghost btn-sm btn-full" type="button" data-i18n="signOut">
+          সাইন আউট
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-column">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="mobile-brand">
+            <div class="brand-shield tiny" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                <path d="m9 12 2 2 4-4"></path>
+              </svg>
+            </div>
+            <span class="mobile-brand-text">SafeShield Admin</span>
+          </div>
+          <h2 id="page-title" class="page-title" data-i18n="tabOverview">ওভারভিউ</h2>
+        </div>
+
+        <div class="topbar-right">
+          <div id="live-status-pill" class="status-pill status-live">
+            <span class="pulse-dot"></span>
+            <span id="live-status-text" data-i18n="liveConnected">লাইভ সিঙ্ক</span>
+          </div>
+          <button id="btn-lang-main" class="lang-toggle" type="button">EN</button>
+          <button id="btn-signout-mobile" class="btn btn-ghost btn-sm mobile-only" type="button" data-i18n="signOut">
+            সাইন আউট
+          </button>
+        </div>
+      </header>
+
+      <!-- Mobile Tab Strip -->
+      <nav class="mobile-tabs" aria-label="Mobile navigation">
+        <button class="mobile-tab active" data-tab="overview" type="button" data-i18n="tabOverview">ওভারভিউ</button>
+        <button class="mobile-tab" data-tab="payments" type="button">
+          <span data-i18n="tabPayments">পেমেন্ট</span>
+          <span id="badge-pending-mobile" class="nav-badge hidden">0</span>
+        </button>
+        <button class="mobile-tab" data-tab="users" type="button" data-i18n="tabUsers">ইউজার</button>
+        <button class="mobile-tab" data-tab="controls" type="button" data-i18n="tabControls">কন্ট্রোল</button>
+      </nav>
+
+      <!-- Workspace Content -->
+      <main class="content">
+        <!-- SECTION 1: OVERVIEW -->
+        <section id="section-overview" class="tab-section">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label" data-i18n="kpiTotalUsers">মোট ইউজার</div>
+              <div id="kpi-total-users" class="kpi-value mono">0</div>
+              <div class="kpi-sub" data-i18n="kpiRegistered">রেজিস্টার্ড একাউন্ট</div>
+            </div>
+            <div class="kpi-card kpi-gold">
+              <div class="kpi-label" data-i18n="kpiActivePro">সক্রিয় প্রো</div>
+              <div id="kpi-active-pro" class="kpi-value mono">0</div>
+              <div class="kpi-sub" data-i18n="kpiActiveProSub">চলমান সাবস্ক্রিপশন</div>
+            </div>
+            <button class="kpi-card kpi-amber kpi-clickable" id="kpi-card-pending" type="button">
+              <div class="kpi-label" data-i18n="kpiPendingPayments">পেন্ডিং পেমেন্ট</div>
+              <div id="kpi-pending-payments" class="kpi-value mono">0</div>
+              <div class="kpi-sub" data-i18n="kpiPendingSub">যাচাইয়ের অপেক্ষায় →</div>
+            </button>
+            <div class="kpi-card kpi-red">
+              <div class="kpi-label" data-i18n="kpiSuspended">সাসপেন্ডেড</div>
+              <div id="kpi-suspended-users" class="kpi-value mono">0</div>
+              <div class="kpi-sub" data-i18n="kpiSuspendedSub">ব্লকড একাউন্ট</div>
+            </div>
+            <div class="kpi-card kpi-emerald">
+              <div class="kpi-label" data-i18n="kpiTotalRevenue">অনুমোদিত আয়</div>
+              <div id="kpi-total-revenue" class="kpi-value mono">৳0</div>
+              <div class="kpi-sub" data-i18n="kpiTotalRevenueSub">মোট অনুমোদিত পেমেন্ট</div>
+            </div>
+          </div>
+
+          <div class="overview-grid">
+            <!-- Quick Controls Card -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title" data-i18n="quickControlsTitle">দ্রুত অ্যাপ কন্ট্রোল</h3>
+                  <p class="card-desc" data-i18n="quickControlsDesc">এক ক্লিকে মেইনটেন্যান্স মোড বা লাইভ নোটিশ পাঠান</p>
+                </div>
+                <span id="overview-app-state-badge" class="badge badge-success" data-i18n="appOnline">অ্যাপ চালু আছে</span>
+              </div>
+
+              <div class="quick-switch-row">
+                <div>
+                  <div class="field-title" data-i18n="maintenanceSwitchLabel">মেইনটেন্যান্স মোড (Kill Switch)</div>
+                  <div class="field-hint" data-i18n="maintenanceSwitchHint">চালু করলে সব ইউজারের অ্যাপ সাময়িকভাবে লক হয়ে যাবে</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="quick-maintenance-toggle" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="divider"></div>
+
+              <div class="form-group">
+                <label class="field-title" for="quick-announcement-input" data-i18n="quickNoticeLabel">
+                  লাইভ নোটিশ ব্যানার (সকল ইউজারের হোমে দেখাবে)
+                </label>
+                <div class="inline-action-row">
+                  <input
+                    id="quick-announcement-input"
+                    class="input"
+                    type="text"
+                    maxlength="300"
+                    placeholder="যেমন: নতুন আপডেট এসেছে, অথবা জরুরি ঘোষণা..."
+                  />
+                  <button id="btn-quick-publish-notice" class="btn btn-primary" type="button" data-i18n="publish">
+                    পাবলিশ
+                  </button>
+                  <button id="btn-quick-clear-notice" class="btn btn-outline" type="button" data-i18n="clear">
+                    মুছুন
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pending Payments Snapshot -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title" data-i18n="recentPendingTitle">পেন্ডিং পেমেন্ট রিকোয়েস্ট</h3>
+                  <p class="card-desc" data-i18n="recentPendingDesc">সাম্প্রতিক যাচাই বাকি থাকা পেমেন্টসমূহ</p>
+                </div>
+                <button id="btn-view-all-payments" class="btn btn-ghost btn-sm" type="button" data-i18n="viewAll">
+                  সব দেখুন →
+                </button>
+              </div>
+              <div id="overview-pending-list" class="mini-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 2: PAYMENTS -->
+        <section id="section-payments" class="tab-section hidden">
+          <div class="toolbar">
+            <div class="filter-chips" id="payment-filters">
+              <button class="chip active" data-filter="PENDING" type="button">
+                <span data-i18n="filterPending">পেন্ডিং</span>
+                <span id="count-pay-pending" class="chip-count">0</span>
+              </button>
+              <button class="chip" data-filter="APPROVED" type="button">
+                <span data-i18n="filterApproved">অনুমোদিত</span>
+                <span id="count-pay-approved" class="chip-count">0</span>
+              </button>
+              <button class="chip" data-filter="REJECTED" type="button">
+                <span data-i18n="filterRejected">বাতিল</span>
+                <span id="count-pay-rejected" class="chip-count">0</span>
+              </button>
+              <button class="chip" data-filter="ALL" type="button">
+                <span data-i18n="filterAll">সব</span>
+                <span id="count-pay-all" class="chip-count">0</span>
+              </button>
+            </div>
+            <div class="search-box">
+              <input
+                id="payment-search"
+                class="input"
+                type="search"
+                placeholder="TrxID, নাম্বার, নাম বা ইমেইল খুঁজুন..."
+              />
+            </div>
+          </div>
+
+          <div id="payments-list" class="card-list"></div>
+        </section>
+
+        <!-- SECTION 3: USERS -->
+        <section id="section-users" class="tab-section hidden">
+          <div class="toolbar">
+            <div class="filter-chips" id="user-filters">
+              <button class="chip active" data-filter="ALL" type="button">
+                <span data-i18n="filterAll">সব</span>
+                <span id="count-usr-all" class="chip-count">0</span>
+              </button>
+              <button class="chip" data-filter="PRO" type="button">
+                <span data-i18n="filterPro">প্রো</span>
+                <span id="count-usr-pro" class="chip-count">0</span>
+              </button>
+              <button class="chip" data-filter="FREE" type="button">
+                <span data-i18n="filterFree">ফ্রি</span>
+                <span id="count-usr-free" class="chip-count">0</span>
+              </button>
+              <button class="chip" data-filter="SUSPENDED" type="button">
+                <span data-i18n="filterSuspended">সাসপেন্ড</span>
+                <span id="count-usr-suspended" class="chip-count">0</span>
+              </button>
+            </div>
+            <div class="search-box">
+              <input
+                id="user-search"
+                class="input"
+                type="search"
+                placeholder="নাম, ইমেইল বা UID দিয়ে খুঁজুন..."
+              />
+            </div>
+          </div>
+
+          <div id="users-list" class="card-list"></div>
+        </section>
+
+        <!-- SECTION 4: APP CONTROLS -->
+        <section id="section-controls" class="tab-section hidden">
+          <form id="app-config-form" class="controls-grid" novalidate>
+            <!-- Maintenance & Announcement -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title" data-i18n="ctrlSystemTitle">সিস্টেম স্ট্যাটাস ও ঘোষণা</h3>
+                  <p class="card-desc" data-i18n="ctrlSystemDesc">সব ইউজারের অ্যাপে রিয়েল-টাইমে কার্যকর হবে</p>
+                </div>
+              </div>
+
+              <div class="quick-switch-row">
+                <div>
+                  <div class="field-title" data-i18n="maintenanceSwitchLabel">মেইনটেন্যান্স মোড (Kill Switch)</div>
+                  <div class="field-hint" data-i18n="maintenanceSwitchHint">চালু করলে সব ইউজারের অ্যাপ সাময়িকভাবে লক হয়ে যাবে</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="cfg-maintenance-mode" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="form-group">
+                <label class="field-title" for="cfg-maintenance-msg" data-i18n="maintenanceMsgLabel">
+                  মেইনটেন্যান্স বার্তা (সর্বোচ্চ ৩০০ অক্ষর)
+                </label>
+                <textarea
+                  id="cfg-maintenance-msg"
+                  class="textarea"
+                  rows="3"
+                  maxlength="300"
+                  placeholder="অ্যাপ আপডেট ও রক্ষণাবেক্ষণের কাজ চলছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।"
+                ></textarea>
+                <div class="char-count"><span id="count-maint-msg">0</span> / 300</div>
+              </div>
+
+              <div class="form-group">
+                <label class="field-title" for="cfg-announcement-text" data-i18n="announcementLabel">
+                  গ্লোবাল নোটিশ ব্যানার (খালি রাখলে দেখাবে না)
+                </label>
+                <textarea
+                  id="cfg-announcement-text"
+                  class="textarea"
+                  rows="2"
+                  maxlength="300"
+                  placeholder="ইউজারদের হোম স্ক্রিনের উপরে দেখানোর জন্য কোনো নোটিশ লিখুন..."
+                ></textarea>
+                <div class="char-count"><span id="count-ann-msg">0</span> / 300</div>
+              </div>
+            </div>
+
+            <!-- Payment Number & Package Prices -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title" data-i18n="ctrlPricingTitle">পেমেন্ট নাম্বার ও প্যাকেজ মূল্য</h3>
+                  <p class="card-desc" data-i18n="ctrlPricingDesc">অ্যাপের প্রিমিয়াম পেজে সাথে সাথে আপডেট হবে</p>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="field-title" for="cfg-payment-number" data-i18n="paymentNumberLabel">
+                  বিকাশ / নগদ পেমেন্ট নাম্বার (১১ ডিজিট)
+                </label>
+                <input
+                  id="cfg-payment-number"
+                  class="input mono"
+                  type="tel"
+                  maxlength="11"
+                  placeholder="01790673089"
+                  required
+                />
+                <div class="field-hint" data-i18n="paymentNumberHint">ফরম্যাট: 01 দিয়ে শুরু ১১ সংখ্যার বাংলাদেশি মোবাইল নাম্বার</div>
+              </div>
+
+              <div class="price-grid">
+                <div class="form-group">
+                  <label class="field-title" for="cfg-price-week7" data-i18n="planWeek7Label">৭ দিন (৳)</label>
+                  <input id="cfg-price-week7" class="input mono" type="number" min="1" max="50000" required />
+                </div>
+                <div class="form-group">
+                  <label class="field-title" for="cfg-price-month30" data-i18n="planMonth30Label">৩০ দিন (৳)</label>
+                  <input id="cfg-price-month30" class="input mono" type="number" min="1" max="50000" required />
+                </div>
+                <div class="form-group">
+                  <label class="field-title" for="cfg-price-half180" data-i18n="planHalf180Label">১৮০ দিন (৳)</label>
+                  <input id="cfg-price-half180" class="input mono" type="number" min="1" max="50000" required />
+                </div>
+                <div class="form-group">
+                  <label class="field-title" for="cfg-price-year365" data-i18n="planYear365Label">৩৬৫ দিন (৳)</label>
+                  <input id="cfg-price-year365" class="input mono" type="number" min="1" max="50000" required />
+                </div>
+              </div>
+            </div>
+
+            <!-- Remote Protection & Global Domains -->
+            <div class="card card-span-2">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title" data-i18n="ctrlProtectionTitle">রিমোট সুরক্ষা ও গ্লোবাল ব্লক লিস্ট</h3>
+                  <p class="card-desc" data-i18n="ctrlProtectionDesc">সকল ইউজারের ডিভাইসে অতিরিক্ত ডোমেইন বা VidMate ফোর্স-ব্লক চালু করুন</p>
+                </div>
+              </div>
+
+              <div class="quick-switch-row">
+                <div>
+                  <div class="field-title" data-i18n="forceVidMateLabel">ফোর্স VidMate ব্লক</div>
+                  <div class="field-hint" data-i18n="forceVidMateHint">চালু থাকলে ইউজারের সেটিং যাই হোক, VidMate অ্যাপ সম্পূর্ণ ব্লক থাকবে</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="cfg-force-vidmate" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="divider"></div>
+
+              <div class="form-group">
+                <label class="field-title" for="cfg-domain-input" data-i18n="globalDomainsLabel">
+                  গ্লোবাল অতিরিক্ত ব্লকড ডোমেইন / কীওয়ার্ড (<span id="count-domains">0</span> / 100)
+                </label>
+                <div class="inline-action-row">
+                  <input
+                    id="cfg-domain-input"
+                    class="input mono"
+                    type="text"
+                    placeholder="example-bad-site.com"
+                  />
+                  <button id="btn-add-domain" class="btn btn-outline" type="button" data-i18n="addDomain">
+                    + যোগ করুন
+                  </button>
+                </div>
+                <div id="domains-chip-list" class="domain-chips"></div>
+              </div>
+
+              <div class="save-bar">
+                <span id="cfg-last-updated" class="muted-meta"></span>
+                <button id="btn-save-config" class="btn btn-primary btn-lg" type="submit" data-i18n="saveAllSettings">
+                  সব সেটিংস সেভ করুন
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- MODAL: Grant / Extend Pro -->
+  <div id="modal-grant-pro" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-grant-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-grant-title" class="modal-title" data-i18n="modalGrantProTitle">প্রো মেম্বারশিপ দিন / বাড়ান</h3>
+        <button class="icon-close" data-close-modal="modal-grant-pro" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="grant-user-label" class="modal-user-summary"></p>
+
+        <div class="preset-grid" id="grant-presets">
+          <button type="button" class="preset-btn" data-plan="WEEK_7" data-days="7">৭ দিন</button>
+          <button type="button" class="preset-btn active" data-plan="MONTH_30" data-days="30">৩০ দিন</button>
+          <button type="button" class="preset-btn" data-plan="HALF_YEAR_180" data-days="180">১৮০ দিন</button>
+          <button type="button" class="preset-btn" data-plan="YEAR_365" data-days="365">৩৬৫ দিন</button>
+        </div>
+
+        <div class="form-group">
+          <label class="field-title" for="grant-custom-days" data-i18n="customDaysLabel">কাস্টম দিন (১ - ৩৬৫০)</label>
+          <input id="grant-custom-days" class="input mono" type="number" min="1" max="3650" value="30" />
+          <div id="grant-expiry-preview" class="field-hint"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" data-close-modal="modal-grant-pro" type="button" data-i18n="cancel">বাতিল</button>
+        <button id="btn-confirm-grant-pro" class="btn btn-primary" type="button" data-i18n="confirmGrant">প্রো চালু করুন</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Suspend User -->
+  <div id="modal-suspend" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-suspend-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-suspend-title" class="modal-title" data-i18n="modalSuspendTitle">একাউন্ট সাসপেন্ড করুন</h3>
+        <button class="icon-close" data-close-modal="modal-suspend" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="suspend-user-label" class="modal-user-summary"></p>
+        <div class="form-group">
+          <label class="field-title" for="suspend-reason-input" data-i18n="suspendReasonLabel">সাসপেন্ড করার কারণ (ইউজার স্ক্রিনে দেখবে)</label>
+          <textarea
+            id="suspend-reason-input"
+            class="textarea"
+            rows="3"
+            maxlength="250"
+            placeholder="নীতিমালা ভঙ্গ বা ভুয়া পেমেন্টের কারণে একাউন্ট সাময়িকভাবে বন্ধ করা হয়েছে।"
+          ></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" data-close-modal="modal-suspend" type="button" data-i18n="cancel">বাতিল</button>
+        <button id="btn-confirm-suspend" class="btn btn-danger" type="button" data-i18n="confirmSuspend">সাসপেন্ড করুন</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Reject Payment -->
+  <div id="modal-reject" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-reject-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-reject-title" class="modal-title" data-i18n="modalRejectTitle">পেমেন্ট বাতিল করুন</h3>
+        <button class="icon-close" data-close-modal="modal-reject" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="reject-payment-label" class="modal-user-summary"></p>
+        <div class="form-group">
+          <label class="field-title" for="reject-note-input" data-i18n="rejectNoteLabel">বাতিলের কারণ / নোট (সর্বোচ্চ ২০০ অক্ষর)</label>
+          <textarea
+            id="reject-note-input"
+            class="textarea"
+            rows="3"
+            maxlength="200"
+            placeholder="TrxID মেলেনি অথবা পেমেন্ট পাওয়া যায়নি।"
+          ></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" data-close-modal="modal-reject" type="button" data-i18n="cancel">বাতিল</button>
+        <button id="btn-confirm-reject" class="btn btn-danger" type="button" data-i18n="confirmReject">বাতিল নিশ্চিত করুন</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Generic Confirmation -->
+  <div id="modal-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-confirm-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-confirm-title" class="modal-title">নিশ্চিত করুন</h3>
+        <button class="icon-close" data-close-modal="modal-confirm" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="modal-confirm-message" class="modal-user-summary"></p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" data-close-modal="modal-confirm" type="button" data-i18n="cancel">বাতিল</button>
+        <button id="btn-confirm-generic" class="btn btn-primary" type="button">নিশ্চিত</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
