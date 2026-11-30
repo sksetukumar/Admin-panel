@@ -94,11 +94,26 @@ module.exports = async function handler(req, res) {
   try {
     const webhookSecret = (process.env.TAKAFLOW_WEBHOOK_SECRET || "").trim();
     if (!webhookSecret) {
+      console.error("takaflow-webhook WEBHOOK_SECRET_NOT_CONFIGURED");
       return res.status(500).json({ ok: false, error: "WEBHOOK_SECRET_NOT_CONFIGURED" });
     }
 
     const rawBody = await readRawBody(req);
     if (!verifyWebhookSecret(req, rawBody, webhookSecret)) {
+      console.error("takaflow-webhook INVALID_WEBHOOK_SECRET:", {
+        hasSecretHeader: Boolean(
+          req.headers["x-webhook-secret"] ||
+            req.headers["x-takaflow-secret"] ||
+            req.headers["x-takaflow-webhook-secret"] ||
+            req.headers.authorization
+        ),
+        hasSignatureHeader: Boolean(
+          req.headers["x-takaflow-signature"] ||
+            req.headers["x-webhook-signature"] ||
+            req.headers["x-signature"]
+        ),
+        rawBodyLength: rawBody.length
+      });
       return res.status(401).json({ ok: false, error: "INVALID_WEBHOOK_SECRET" });
     }
 
@@ -109,6 +124,10 @@ module.exports = async function handler(req, res) {
           ? req.body
           : JSON.parse(rawBody || "{}");
     } catch {
+      console.error("takaflow-webhook INVALID_JSON:", {
+        rawBodyLength: rawBody.length,
+        rawBody: String(rawBody || "").slice(0, 200)
+      });
       return res.status(400).json({ ok: false, error: "INVALID_JSON" });
     }
 
@@ -126,12 +145,20 @@ module.exports = async function handler(req, res) {
     const paidAmount = Number(payload.amount);
 
     if (!rawInvoiceId || !trxId || !Number.isFinite(paidAmount) || paidAmount <= 0) {
+      console.error("takaflow-webhook MISSING_REQUIRED_FIELDS:", {
+        invoiceId: rawInvoiceId,
+        trxId,
+        paidAmount,
+        provider
+      });
       return res.status(400).json({ ok: false, error: "MISSING_REQUIRED_FIELDS" });
     }
     if (currency && currency !== "BDT") {
+      console.error("takaflow-webhook UNSUPPORTED_CURRENCY:", { currency, invoiceId: rawInvoiceId });
       return res.status(400).json({ ok: false, error: "UNSUPPORTED_CURRENCY" });
     }
     if (!SUPPORTED_PROVIDERS.has(provider)) {
+      console.error("takaflow-webhook UNSUPPORTED_PROVIDER:", { provider, invoiceId: rawInvoiceId });
       return res.status(400).json({ ok: false, error: "UNSUPPORTED_PROVIDER" });
     }
 
@@ -263,9 +290,23 @@ module.exports = async function handler(req, res) {
       };
     });
 
+    if (outcome.code >= 400) {
+      console.error("takaflow-webhook rejected:", {
+        code: outcome.code,
+        error: outcome.body.error,
+        invoiceId: rawInvoiceId,
+        provider,
+        trxId,
+        expected: outcome.body.expected,
+        received: outcome.body.received
+      });
+    }
+
     return res.status(outcome.code).json(outcome.body);
   } catch (err) {
     console.error("takaflow-webhook error:", err);
     return res.status(500).json({ ok: false, error: "WEBHOOK_PROCESSING_FAILED" });
   }
 };
+
+module.exports.config = { api: { bodyParser: false } };
