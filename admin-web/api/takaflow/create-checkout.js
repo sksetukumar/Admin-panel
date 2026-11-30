@@ -28,12 +28,15 @@ module.exports = async function handler(req, res) {
   try {
     // 1. Authenticate caller via Firebase Auth ID Token
     let decodedUser;
+    let authError = null;
     try {
       decodedUser = await verifyBearerToken(req);
-    } catch {
+    } catch (err) {
+      authError = err;
       decodedUser = null;
     }
     if (!decodedUser || !decodedUser.uid) {
+      console.error("create-checkout UNAUTHORIZED:", authError ? authError.message : "missing or invalid bearer token");
       return res.status(401).json({ ok: false, error: "UNAUTHORIZED" });
     }
 
@@ -41,6 +44,10 @@ module.exports = async function handler(req, res) {
     const merchantId = (process.env.TAKAFLOW_MERCHANT_ID || "").trim();
     const apiKey = (process.env.TAKAFLOW_API_KEY || "").trim();
     if (!merchantId || !apiKey) {
+      console.error("create-checkout GATEWAY_NOT_CONFIGURED:", {
+        merchantIdPresent: Boolean(merchantId),
+        apiKeyPresent: Boolean(apiKey)
+      });
       return res.status(500).json({
         ok: false,
         error: "GATEWAY_NOT_CONFIGURED",
@@ -60,6 +67,7 @@ module.exports = async function handler(req, res) {
     const appConfig = cfgSnap.exists ? cfgSnap.data() : {};
     const plan = getAuthoritativePlanPrice(planId, appConfig);
     if (!plan) {
+      console.error("create-checkout INVALID_PLAN_ID:", { planId });
       return res.status(400).json({ ok: false, error: "INVALID_PLAN_ID" });
     }
 
@@ -95,15 +103,47 @@ module.exports = async function handler(req, res) {
       webhook_url: webhookUrl
     };
 
-    const gatewayResponse = await fetch(`${gatewayBaseUrl}/api/v1/checkout/create`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-MERCHANT-ID": merchantId,
-        "X-API-KEY": apiKey
-      },
-      body: JSON.stringify(checkoutPayload)
-    });
+    const GATEWAY_TIMEOUT_MS = 15_000;
+    const gatewayController = new AbortController();
+    const gatewayTimeout = setTimeout(() => gatewayController.abort(), GATEWAY_TIMEOUT_MS);
+    let gatewayResponse;
+    try {
+      gatewayResponse = await fetch(`${gatewayBaseUrl}/api/v1/checkout/create`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-MERCHANT-ID": merchantId,
+          "X-API-KEY": apiKey
+        },
+        body: JSON.stringify(checkoutPayload),
+        signal: gatewayController.signal
+      });
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        console.error("create-checkout GATEWAY_TIMEOUT:", {
+          gatewayBaseUrl,
+          timeoutMs: GATEWAY_TIMEOUT_MS,
+          orderId
+        });
+        return res.status(502).json({
+          ok: false,
+          error: "GATEWAY_CHECKOUT_FAILED",
+          message: `TakaFlow gateway request timed out after ${GATEWAY_TIMEOUT_MS}ms.`
+        });
+      }
+      console.error("create-checkout GATEWAY_CHECKOUT_FAILED:", {
+        gatewayBaseUrl,
+        orderId,
+        message: err && err.message ? err.message : String(err)
+      });
+      return res.status(502).json({
+        ok: false,
+        error: "GATEWAY_CHECKOUT_FAILED",
+        message: `Unable to reach the TakaFlow gateway (${err && err.message ? err.message : String(err)}).`
+      });
+    } finally {
+      clearTimeout(gatewayTimeout);
+    }
 
     const responseText = await gatewayResponse.text();
     let gatewayData = {};
@@ -114,6 +154,12 @@ module.exports = async function handler(req, res) {
     }
 
     if (!gatewayResponse.ok) {
+      console.error("create-checkout GATEWAY_CHECKOUT_FAILED:", {
+        gatewayStatus: gatewayResponse.status,
+        gatewayBaseUrl,
+        orderId,
+        gatewayResponse: String(responseText || "").slice(0, 500)
+      });
       return res.status(502).json({
         ok: false,
         error: "GATEWAY_CHECKOUT_FAILED",
@@ -130,6 +176,11 @@ module.exports = async function handler(req, res) {
     ).trim();
 
     if (!rawInvoiceId) {
+      console.error("create-checkout GATEWAY_INVALID_RESPONSE:", {
+        gatewayStatus: gatewayResponse.status,
+        orderId,
+        gatewayResponse: String(responseText || "").slice(0, 500)
+      });
       return res.status(502).json({
         ok: false,
         error: "GATEWAY_INVALID_RESPONSE",
@@ -143,15 +194,20 @@ module.exports = async function handler(req, res) {
     if (!paymentUrl) {
       paymentUrl = `${gatewayBaseUrl}/?checkout=${encodeURIComponent(rawInvoiceId)}`;
     }
-
     // Validate returned payment_url scheme strictly
     let parsedPaymentUrl;
     try {
       parsedPaymentUrl = new URL(paymentUrl);
     } catch {
+      console.error("create-checkout INVALID_PAYMENT_URL:", { orderId, invoiceId: rawInvoiceId });
       return res.status(502).json({ ok: false, error: "INVALID_PAYMENT_URL" });
     }
     if (parsedPaymentUrl.protocol !== "https:") {
+      console.error("create-checkout INSECURE_PAYMENT_URL:", {
+        orderId,
+        invoiceId: rawInvoiceId,
+        paymentUrl: String(paymentUrl).slice(0, 200)
+      });
       return res.status(502).json({ ok: false, error: "INSECURE_PAYMENT_URL" });
     }
 
