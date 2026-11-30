@@ -418,6 +418,20 @@
                 <div class="field-hint" data-i18n="paymentNumberHint">ফরম্যাট: 01 দিয়ে শুরু ১১ সংখ্যার বাংলাদেশি মোবাইল নাম্বার</div>
               </div>
 
+              <div class="form-group">
+                <label class="field-title" for="cfg-payment-backend-url" data-i18n="paymentBackendUrlLabel">
+                  TakaFlow অটো পেমেন্ট ব্যাকএন্ড URL (HTTPS)
+                </label>
+                <input
+                  id="cfg-payment-backend-url"
+                  class="input mono"
+                  type="url"
+                  maxlength="300"
+                  placeholder="https://adminpanel-seven-weld.vercel.app"
+                />
+                <div class="field-hint" data-i18n="paymentBackendUrlHint">আপনার ডিপ্লয় করা Vercel সাইটের লিংক — এখান থেকেই অটো পেমেন্ট ও ওয়েবহুক চলবে</div>
+              </div>
+
               <div class="price-grid">
                 <div class="form-group">
                   <label class="field-title" for="cfg-price-week7" data-i18n="planWeek7Label">৭ দিন (৳)</label>

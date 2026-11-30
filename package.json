@@ -1,0 +1,12 @@
+{
+  "name": "safeshield-admin-and-payments",
+  "version": "1.1.0",
+  "private": true,
+  "description": "SafeShield Standalone Web Admin Panel + TakaFlow Auto MFS Payment Backend (Vercel Serverless)",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}

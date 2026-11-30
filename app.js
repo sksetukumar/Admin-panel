@@ -41,6 +41,7 @@ const DEFAULT_CONFIG = {
   maintenanceMessage: "",
   announcementText: "",
   paymentNumber: "01790673089",
+  paymentBackendUrl: "https://adminpanel-seven-weld.vercel.app",
   priceWeek7: 50,
   priceMonth30: 100,
   priceHalfYear180: 500,
@@ -107,6 +108,8 @@ const STRINGS = {
     ctrlPricingDesc: "অ্যাপের প্রিমিয়াম পেজে সাথে সাথে আপডেট হবে",
     paymentNumberLabel: "বিকাশ / নগদ পেমেন্ট নাম্বার (১১ ডিজিট)",
     paymentNumberHint: "ফরম্যাট: 01 দিয়ে শুরু ১১ সংখ্যার বাংলাদেশি মোবাইল নাম্বার",
+    paymentBackendUrlLabel: "TakaFlow অটো পেমেন্ট ব্যাকএন্ড URL (HTTPS)",
+    paymentBackendUrlHint: "আপনার ডিপ্লয় করা Vercel সাইটের লিংক — এখান থেকেই অটো পেমেন্ট ও ওয়েবহুক চলবে",
     planWeek7Label: "৭ দিন (৳)",
     planMonth30Label: "৩০ দিন (৳)",
     planHalf180Label: "১৮০ দিন (৳)",
@@ -218,6 +221,8 @@ const STRINGS = {
     ctrlPricingDesc: "Updates immediately inside the Android app Premium screen",
     paymentNumberLabel: "bKash / Nagad Payment Number (11 digits)",
     paymentNumberHint: "Format: 11-digit Bangladeshi mobile number starting with 01",
+    paymentBackendUrlLabel: "TakaFlow Auto-Payment Backend URL (HTTPS)",
+    paymentBackendUrlHint: "Your deployed Vercel site origin hosting /api/takaflow/* and /api/takaflow-webhook",
     planWeek7Label: "7 Days (BDT)",
     planMonth30Label: "30 Days (BDT)",
     planHalf180Label: "180 Days (BDT)",
@@ -949,6 +954,7 @@ function syncConfigToUI(overwriteInputs = true) {
     $("cfg-maintenance-msg").value = cfg.maintenanceMessage || "";
     $("cfg-announcement-text").value = cfg.announcementText || "";
     $("cfg-payment-number").value = cfg.paymentNumber || "01790673089";
+    $("cfg-payment-backend-url").value = cfg.paymentBackendUrl || DEFAULT_CONFIG.paymentBackendUrl;
     $("cfg-price-week7").value = String(cfg.priceWeek7 ?? 50);
     $("cfg-price-month30").value = String(cfg.priceMonth30 ?? 100);
     $("cfg-price-half180").value = String(cfg.priceHalfYear180 ?? 500);
@@ -1019,6 +1025,10 @@ async function writeAppConfig(overrides = {}) {
     maintenanceMessage: String(overrides.maintenanceMessage ?? state.config.maintenanceMessage ?? "").trim().slice(0, 300),
     announcementText: String(overrides.announcementText ?? state.config.announcementText ?? "").trim().slice(0, 300),
     paymentNumber: String(overrides.paymentNumber ?? state.config.paymentNumber ?? "01790673089").trim(),
+    paymentBackendUrl: String(overrides.paymentBackendUrl ?? state.config.paymentBackendUrl ?? DEFAULT_CONFIG.paymentBackendUrl)
+      .trim()
+      .replace(/\/+$/, "")
+      .slice(0, 300),
     priceWeek7: parseInt(overrides.priceWeek7 ?? state.config.priceWeek7 ?? 50, 10),
     priceMonth30: parseInt(overrides.priceMonth30 ?? state.config.priceMonth30 ?? 100, 10),
     priceHalfYear180: parseInt(overrides.priceHalfYear180 ?? state.config.priceHalfYear180 ?? 500, 10),
@@ -1033,6 +1043,9 @@ async function writeAppConfig(overrides = {}) {
 
   if (!BD_PHONE_REGEX.test(payload.paymentNumber)) {
     throw new Error(t("invalidPhone"));
+  }
+  if (payload.paymentBackendUrl && !/^https:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/.test(payload.paymentBackendUrl)) {
+    throw new Error(state.lang === "bn" ? "সঠিক https:// ব্যাকএন্ড URL দিন।" : "Enter a valid https:// backend URL.");
   }
   const prices = [payload.priceWeek7, payload.priceMonth30, payload.priceHalfYear180, payload.priceYear365];
   if (prices.some((p) => !Number.isInteger(p) || p < 1 || p > 50000)) {
@@ -1053,6 +1066,7 @@ async function handleSaveFullConfig(e) {
       maintenanceMessage: $("cfg-maintenance-msg").value,
       announcementText: $("cfg-announcement-text").value,
       paymentNumber: $("cfg-payment-number").value,
+      paymentBackendUrl: $("cfg-payment-backend-url").value,
       priceWeek7: $("cfg-price-week7").value,
       priceMonth30: $("cfg-price-month30").value,
       priceHalfYear180: $("cfg-price-half180").value,

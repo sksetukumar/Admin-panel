@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SafeShield — পেমেন্ট স্ট্যাটাস ও রসিদ</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      --bg: #f4f7f5;
+      --surface: #ffffff;
+      --text: #112019;
+      --muted: #5a6c63;
+      --primary: #0f7653;
+      --primary-soft: #e6f4ee;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --danger: #b91c1c;
+      --danger-soft: #fee2e2;
+      --border: #dce5df;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Noto Sans Bengali", "Inter", system-ui, sans-serif;
+      background: radial-gradient(circle at top, #e8f5ee 0%, var(--bg) 55%);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .receipt-card {
+      width: 100%;
+      max-width: 460px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 28px 24px;
+      box-shadow: 0 18px 40px rgba(15, 118, 83, 0.08);
+    }
+    .status-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 999px;
+      margin: 0 auto 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 30px;
+      font-weight: 700;
+    }
+    .status-paid { background: var(--primary-soft); color: var(--primary); }
+    .status-pending { background: var(--amber-soft); color: var(--amber); }
+    .status-error { background: var(--danger-soft); color: var(--danger); }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+      text-align: center;
+    }
+    .subtitle {
+      margin: 0 0 20px;
+      font-size: 14px;
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.5;
+    }
+    .receipt-box {
+      background: #f9fbfa;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 0;
+      border-bottom: 1px dashed var(--border);
+      font-size: 14px;
+    }
+    .row:last-child { border-bottom: none; }
+    .label { color: var(--muted); }
+    .value { font-weight: 600; text-align: right; word-break: break-word; }
+    .mono { font-family: "JetBrains Mono", monospace; }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 48px;
+      border-radius: 14px;
+      border: none;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      font-family: inherit;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: #ffffff;
+    }
+    .btn-outline {
+      background: #ffffff;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main class="receipt-card">
+    <div id="status-icon" class="status-icon status-pending">⏳</div>
+    <h1 id="status-title">পেমেন্ট যাচাই করা হচ্ছে...</h1>
+    <p id="status-subtitle" class="subtitle">
+      TakaFlow থেকে আপনার পেমেন্ট কনফার্মেশন চেক করা হচ্ছে। অনুগ্রহ করে কয়েক সেকেন্ড অপেক্ষা করুন।
+    </p>
+
+    <section id="receipt-details" class="receipt-box hidden">
+      <div class="row">
+        <span class="label">স্ট্যাটাস</span>
+        <span id="val-status" class="badge status-pending">PENDING</span>
+      </div>
+      <div class="row">
+        <span class="label">ইনভয়েস কোড</span>
+        <span id="val-invoice" class="value mono">—</span>
+      </div>
+      <div class="row">
+        <span class="label">প্যাকেজ</span>
+        <span id="val-plan" class="value">—</span>
+      </div>
+      <div class="row">
+        <span class="label">পরিমাণ</span>
+        <span id="val-amount" class="value mono">—</span>
+      </div>
+      <div class="row">
+        <span class="label">পেমেন্ট মাধ্যম</span>
+        <span id="val-provider" class="value">—</span>
+      </div>
+      <div class="row">
+        <span class="label">Transaction ID</span>
+        <span id="val-trx" class="value mono">—</span>
+      </div>
+    </section>
+
+    <div class="actions">
+      <a id="btn-open-app" class="btn btn-primary" href="safeshield://payment-success">
+        SafeShield অ্যাপে ফিরে যান
+      </a>
+      <button id="btn-refresh" class="btn btn-outline" type="button">
+        আবার চেক করুন
+      </button>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const invoiceId = (params.get("invoice_id") || params.get("checkout") || "").trim();
+      const orderId = (params.get("order_id") || "").trim();
+
+      const iconEl = document.getElementById("status-icon");
+      const titleEl = document.getElementById("status-title");
+      const subEl = document.getElementById("status-subtitle");
+      const boxEl = document.getElementById("receipt-details");
+      const valStatus = document.getElementById("val-status");
+      const valInvoice = document.getElementById("val-invoice");
+      const valPlan = document.getElementById("val-plan");
+      const valAmount = document.getElementById("val-amount");
+      const valProvider = document.getElementById("val-provider");
+      const valTrx = document.getElementById("val-trx");
+      const btnOpenApp = document.getElementById("btn-open-app");
+      const btnRefresh = document.getElementById("btn-refresh");
+
+      const deepParams = new URLSearchParams();
+      if (invoiceId) deepParams.set("invoice_id", invoiceId);
+      if (orderId) deepParams.set("order_id", orderId);
+      btnOpenApp.href = "safeshield://payment-success" + (deepParams.toString() ? "?" + deepParams.toString() : "");
+
+      const planNames = {
+        WEEK_7: "SafeShield Pro — ৭ দিন",
+        MONTH_30: "SafeShield Pro — ৩০ দিন",
+        HALF_YEAR_180: "SafeShield Pro — ৬ মাস",
+        YEAR_365: "SafeShield Pro — ১ বছর"
+      };
+
+      const providerNames = {
+        bkash: "bKash",
+        nagad: "Nagad",
+        rocket: "Rocket",
+        upay: "Upay",
+        cellfin: "CellFin"
+      };
+
+      let pollTimer = null;
+      let attempts = 0;
+
+      function setError(title, desc) {
+        iconEl.className = "status-icon status-error";
+        iconEl.textContent = "!";
+        titleEl.textContent = title;
+        subEl.textContent = desc;
+      }
+
+      function renderOrder(data) {
+        boxEl.classList.remove("hidden");
+        valInvoice.textContent = data.invoiceCode || data.invoiceId || data.orderId || "—";
+        valPlan.textContent = planNames[data.planId] || (data.durationDays + " Days Pro");
+        valAmount.textContent = "৳" + (data.amountBdt || 0) + " " + (data.currency || "BDT");
+        valProvider.textContent = data.provider ? (providerNames[String(data.provider).toLowerCase()] || String(data.provider).toUpperCase()) : "অপেক্ষমান";
+        valTrx.textContent = data.trxId || "—";
+
+        if (data.status === "PAID") {
+          iconEl.className = "status-icon status-paid";
+          iconEl.textContent = "✓";
+          titleEl.textContent = "পেমেন্ট সফল হয়েছে!";
+          subEl.textContent = "আপনার SafeShield Pro মেম্বারশিপ স্বয়ংক্রিয়ভাবে চালু হয়ে গেছে। নিচের বাটনে চাপ দিয়ে অ্যাপে ফিরে যান।";
+          valStatus.className = "badge status-paid";
+          valStatus.textContent = "PAID • ভেরিফায়েড";
+          if (pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+          }
+          // Update deep link with confirmed invoiceId
+          if (data.invoiceId) {
+            const p = new URLSearchParams();
+            p.set("invoice_id", data.invoiceId);
+            if (data.orderId) p.set("order_id", data.orderId);
+            btnOpenApp.href = "safeshield://payment-success?" + p.toString();
+          }
+        } else {
+          iconEl.className = "status-icon status-pending";
+          iconEl.textContent = "⏳";
+          titleEl.textContent = "পেমেন্ট যাচাই চলছে...";
+          subEl.textContent = "আপনি টাকা পাঠিয়ে থাকলে TakaFlow ওয়েবহুক পাওয়া মাত্রই এটি PAID হয়ে যাবে।";
+          valStatus.className = "badge status-pending";
+          valStatus.textContent = "PENDING";
+        }
+      }
+
+      async function checkStatus() {
+        if (!invoiceId && !orderId) {
+          setError("অর্ডার তথ্য পাওয়া যায়নি", "অ্যাপ থেকে নতুন করে পেমেন্ট শুরু করুন অথবা SafeShield অ্যাপে ফিরে যান।");
+          return;
+        }
+        try {
+          const qs = new URLSearchParams();
+          if (invoiceId) qs.set("invoice_id", invoiceId);
+          if (orderId) qs.set("order_id", orderId);
+          const resp = await fetch("/api/takaflow/order-status?" + qs.toString(), {
+            cache: "no-store"
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            setError("অর্ডার পাওয়া যায়নি", "অর্ডার স্ট্যাটাস লোড করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।");
+            return;
+          }
+          renderOrder(data);
+        } catch (err) {
+          setError("কানেকশন সমস্যা", "সার্ভারের সাথে সংযোগ করা যায়নি। ইন্টারনেট চেক করে আবার চেষ্টা করুন।");
+        }
+      }
+
+      btnRefresh.addEventListener("click", checkStatus);
+      checkStatus();
+      pollTimer = setInterval(function () {
+        attempts += 1;
+        if (attempts > 24) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+          return;
+        }
+        checkStatus();
+      }, 2500);
+    })();
+  </script>
+</body>
+</html>

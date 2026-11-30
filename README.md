@@ -1,35 +1,21 @@
-# SafeShield Web Admin Panel (`admin-web/`)
+# SafeShield Web Admin Panel & TakaFlow Auto Payment Backend (`admin-web/`)
 
-এটি SafeShield Android অ্যাপের জন্য সম্পূর্ণ **আলাদা ওয়েব এডমিন প্যানেল**। ইউজার অ্যাপের ভেতর কোনো এডমিন বাটন বা এডমিন কোড নেই — আপনি শুধু ব্রাউজার (ফোন বা পিসি) থেকে এই প্যানেল ব্যবহার করে পেমেন্ট, ইউজার এবং অ্যাপের সকল রিমোট সেটিংস কন্ট্রোল করতে পারবেন।
+এটি SafeShield Android অ্যাপের **আলাদা ওয়েব এডমিন প্যানেল** এবং **TakaFlow অটো MFS পেমেন্ট ব্যাকএন্ড** (bKash, Nagad, Rocket, Upay, CellFin)।
 
-## যা যা কন্ট্রোল করা যাবে
-- **ওভারভিউ**: মোট ইউজার, সক্রিয় প্রো, পেন্ডিং পেমেন্ট, সাসপেন্ডেড একাউন্ট, মোট অনুমোদিত আয় (৳), ১-ক্লিক মেইনটেন্যান্স সুইচ ও লাইভ নোটিশ।
-- **পেমেন্ট**: রিয়েল-টাইম পেমেন্ট রিকোয়েস্ট লিস্ট, TrxID/নাম্বার সার্চ, ১-ক্লিক অনুমোদন (অটোমেটিক ইউজারের প্রো চালু/বাড়িয়ে দেয়) ও বাতিল।
-- **ইউজার**: প্রো দেওয়া/বাড়ানো (৭/৩০/১৮০/৩৬৫ বা কাস্টম দিন), প্রো বাতিল, একাউন্ট সাসপেন্ড/পুনরায় চালু, এবং রিমোট আনইনস্টল লক রিসেট।
-- **অ্যাপ কন্ট্রোল**: মেইনটেন্যান্স মোড ও বার্তা, গ্লোবাল নোটিশ ব্যানার, ডায়নামিক বিকাশ/নগদ নাম্বার ও ৪টি প্যাকেজ মূল্য, স্থায়ী DNS (`family.adguard-dns.com`) স্ট্যাটাস এবং গ্লোবাল অতিরিক্ত ব্লকড ডোমেইন।
+## অন্তর্ভুক্ত API রুটসমূহ (Vercel Serverless)
+- `POST /api/takaflow/create-checkout` — Firebase Auth টোকেন যাচাই করে সার্ভার থেকে TakaFlow Checkout তৈরি করে (`X-MERCHANT-ID` ও `X-API-KEY` শুধু সার্ভারে থাকে)।
+- `POST /api/takaflow-webhook` — TakaFlow থেকে `payment.completed` ওয়েবহুক রিসিভ করে, `TAKAFLOW_WEBHOOK_SECRET` যাচাই করে, ডুপ্লিকেট `trx_id` ও টাকার পরিমাণ মিলিয়ে অটোমেটিক Firestore-এ অর্ডার `PAID` করে এবং ইউজারের Pro চালু করে।
+- `GET /api/takaflow/order-status` — `invoice_id` বা `order_id` দিয়ে পেমেন্ট স্ট্যাটাস ও রসিদ রিটার্ন করে।
+- `/payment-success` — পেমেন্ট শেষ হলে TakaFlow থেকে ফিরে আসা ইউজারকে ভেরিফায়েড রসিদ দেখায় এবং `safeshield://payment-success` লিংকে অ্যাপে ফিরিয়ে আনে।
 
-## নিরাপত্তা (Zero-Trust)
-শুধুমাত্র ভেরিফায়েড এডমিন ইমেইল (`setukumershaha6@gmail.com`) দিয়ে Google Sign-In করলে ডাটা লোড ও পরিবর্তন করা যাবে। সার্ভার-সাইড `firestore.rules` দ্বারা এটি কঠোরভাবে সুরক্ষিত।
+## Vercel-এ ডিপ্লয় ও Environment Variables সেটআপ
+`admin-web/` ফোল্ডারের সব ফাইল (এবং `api/` ফোল্ডারসহ `package.json`, `vercel.json`, `payment-success.html`) আপনার Vercel GitHub রিপোতে আপলোড করুন। তারপর Vercel Dashboard → **Project Settings → Environment Variables**-এ নিচের ভেরিয়েবলগুলো যোগ করে Redeploy করুন:
 
----
+1. `TAKAFLOW_BASE_URL` = `https://ais-pre-oduz5kmhhggnjbdcpjb6ob-91964660166.asia-southeast1.run.app`
+2. `TAKAFLOW_MERCHANT_ID` = আপনার TakaFlow Merchant ID
+3. `TAKAFLOW_API_KEY` = আপনার TakaFlow Live API Key (কখনো কোডে বা APK-তে লিখবেন না)
+4. `TAKAFLOW_WEBHOOK_SECRET` = আপনার TakaFlow Webhook Secret
+5. `FIREBASE_SERVICE_ACCOUNT_JSON` = Firebase Console → Project Settings → Service Accounts → **Generate new private key** থেকে পাওয়া JSON (পুরো JSON-টি অথবা Base64 করে বসান)
+6. `APP_PUBLIC_BASE_URL` = আপনার Vercel প্রজেক্টের `https://...` লিংক (যেমন `https://adminpanel-seven-weld.vercel.app`)
 
-## কীভাবে চালাবেন / লাইভ হোস্ট করবেন
-
-### ১. Firebase Hosting দিয়ে লাইভ ওয়েবসাইট (সবচেয়ে ভালো)
-প্রজেক্ট ফোল্ডারে টার্মিনাল খুলে চালান:
-```bash
-firebase login
-firebase deploy --only hosting --project gen-lang-client-0747823521
-```
-ডিপ্লয় হয়ে গেলে আপনার ফায়ারবেস হোস্টিং লিংক (`https://gen-lang-client-0747823521.web.app`) ফোন বা পিসির যেকোনো ব্রাউজার থেকে ওপেন করতে পারবেন।
-
-### ২. কম্পিউটারে লোকালভাবে চালানো (Local Server)
-`index.html` সরাসরি `file://` হিসেবে খুললে Google Sign-In কাজ করবে না — লোকাল সার্ভার দিয়ে খুলুন:
-```bash
-npx serve admin-web -l 5500
-# অথবা
-python3 -m http.server 5500 -d admin-web
-```
-তারপর ব্রাউজারে ওপেন করুন: `http://localhost:5500`
-
-> **গুরুত্বপূর্ণ (Authorized Domains):** যদি কাস্টম ডোমেইন বা Vercel/Netlify-এ হোস্ট করেন, তাহলে Firebase Console → Authentication → Settings → **Authorized domains** লিস্টে সেই ডোমেইনটি যোগ করে নেবেন। `localhost` এবং `.web.app` / `.firebaseapp.com` ডিফল্টভাবেই অনুমোদিত থাকে।
+> **Firestore Database ID:** ব্যাকএন্ডটি স্বয়ংক্রিয়ভাবে SafeShield-এর নামকৃত ডেটাবেস `ai-studio-android-safeguar-46913a55-1209-40cf-a321-dd1ab5c73d2c` ব্যবহার করে।
