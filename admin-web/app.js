@@ -164,7 +164,7 @@ const STRINGS = {
     invalidPrice: "সব প্যাকেজের মূল্য ১ থেকে ৫০,০০০ টাকার মধ্যে হতে হবে।",
     invalidDays: "দিনের সংখ্যা ১ থেকে ৩৬৫০ এর মধ্যে দিন।",
     maxDomainsReached: "সর্বোচ্চ ১০০টি গ্লোবাল ডোমেইন যোগ করা যাবে।",
-    lastUpdated: "সর্বশেষ আপডেট:"
+    lastUpdated: "সর্বশেষ আপডেট:", aiSettingsTitle: "AI Smart Block (Gemini API)", aiSettingsDesc: "প্রিমিয়াম ইউজারদের অজানা ওয়েবসাইট যাচাইয়ের জন্য সার্ভার-সাইড Gemini কী সেট করুন (অ্যাপ APK-তে কখনো থাকে না)", aiKeyStatusFirestore: "Firestore কী সেট করা আছে", aiKeyStatusEnvFallback: "সার্ভার Env ফলব্যাক", aiEnabledLabel: "AI Smart Block ব্যবহার চালু রাখুন", aiEnabledHint: "বন্ধ রাখলে অথবা কোটা শেষ হলে অ্যাপ নিরাপদে লোকাল ব্লকলিস্ট + কীওয়ার্ড ফিল্টারে চলবে", aiApiKeyLabel: "Gemini API Key (Firestore aiSettings/global)", aiApiKeyHint: "এই কী শুধুমাত্র অ্যাডমিন ও Vercel সার্ভার পড়তে পারে — সাধারণ ইউজার বা APK কখনো এটি দেখতে পারে না", aiModelLabel: "Gemini মডেল", saveAiSettings: "AI সেটিংস সেভ করুন", aiSavedSuccess: "AI Smart Block সেটিংস সেভ হয়েছে।", showKey: "দেখুন", hideKey: "লুকান",
   },
   en: {
     brandTitle: "SafeShield Admin",
@@ -277,7 +277,7 @@ const STRINGS = {
     invalidPrice: "All package prices must be integers between 1 and 50,000 BDT.",
     invalidDays: "Duration must be between 1 and 3650 days.",
     maxDomainsReached: "You can add up to 100 global domains.",
-    lastUpdated: "Last updated:"
+    lastUpdated: "Last updated:", aiSettingsTitle: "AI Smart Block (Gemini API)", aiSettingsDesc: "Configure the server-side Gemini API key for Premium unknown-site checks (never bundled in the APK)", aiKeyStatusFirestore: "Saved in Firestore", aiKeyStatusEnvFallback: "Server Env Fallback", aiEnabledLabel: "Enable AI Smart Block Backend", aiEnabledHint: "If disabled or over quota, the app safely falls back to local blocklist + keyword checks", aiApiKeyLabel: "Gemini API Key (Firestore aiSettings/global)", aiApiKeyHint: "Readable only by Admin and Vercel backend — never exposed to regular users or the APK.", aiModelLabel: "Gemini Model", saveAiSettings: "Save AI Settings", aiSavedSuccess: "AI Smart Block settings saved.", showKey: "Show", hideKey: "Hide",
   }
 };
 
@@ -293,7 +293,7 @@ const state = {
   payments: [],
   config: { ...DEFAULT_CONFIG },
   draftDomains: [],
-  configDirty: false,
+  configDirty: false, aiSettings: { enabled: true, geminiApiKey: "", model: "gemini-2.5-flash", updatedAt: null }, aiSettingsDirty: false,
   unsubscribers: [],
   activeModalUser: null,
   activeModalPayment: null,
@@ -534,7 +534,7 @@ function stopRealtimeListeners() {
   state.payments = [];
   state.config = { ...DEFAULT_CONFIG };
   state.draftDomains = [];
-  state.configDirty = false;
+  state.configDirty = false; state.aiSettings = { enabled: true, geminiApiKey: "", model: "gemini-2.5-flash", updatedAt: null }; state.aiSettingsDirty = false;
 }
 
 function startRealtimeListeners() {
@@ -596,7 +596,7 @@ function startRealtimeListeners() {
     }
   );
 
-  state.unsubscribers.push(unsubUsers, unsubPayments, unsubConfig);
+  // 4. aiSettings/global document (admin-only Gemini API key & AI Smart Block config) const aiRef = doc(db, "aiSettings", "global"); const unsubAiSettings = onSnapshot(aiRef, (snap) => { const data = snap.exists() ? snap.data() : {}; state.aiSettings = { enabled: typeof data.enabled === "boolean" ? data.enabled : true, geminiApiKey: typeof data.geminiApiKey === "string" ? data.geminiApiKey : "", model: typeof data.model === "string" && data.model.trim() ? data.model.trim() : "gemini-2.5-flash", updatedAt: data.updatedAt || null }; syncAiSettingsToUI(!state.aiSettingsDirty); }, (err) => { console.error("AI Settings listener error:", err); }); state.unsubscribers.push(unsubUsers, unsubPayments, unsubConfig, unsubAiSettings);
 }
 
 // ===== RENDER ALL =====
@@ -604,7 +604,7 @@ function renderAll() {
   renderOverview();
   renderPayments();
   renderUsers();
-  renderDomainChips();
+  renderDomainChips(); syncAiSettingsToUI(false);
 }
 
 // ===== OVERVIEW RENDER =====
@@ -1313,7 +1313,7 @@ function openConfirmModal(title, message, onConfirm, isDanger = false) {
   openModal("modal-confirm");
 }
 
-// ===== EVENT WIRING =====
+// ===== AI SMART BLOCK SETTINGS (admin-only, Firestore aiSettings/global) ===== function syncAiSettingsToUI(keepDirty = false) { const enabledEl = $("ai-cfg-enabled"); const keyEl = $("ai-cfg-api-key"); const modelEl = $("ai-cfg-model"); const badge = $("ai-key-status-badge"); const updatedEl = $("ai-cfg-last-updated"); const saveBtn = $("btn-save-ai-settings"); if (!enabledEl || !keyEl || !modelEl) return; if (!keepDirty) state.aiSettingsDirty = false; enabledEl.checked = Boolean(state.aiSettings.enabled); keyEl.value = state.aiSettings.geminiApiKey || ""; modelEl.value = state.aiSettings.model || "gemini-2.5-flash"; if (badge) { const hasKey = Boolean(state.aiSettings.geminiApiKey); badge.textContent = hasKey ? t("aiKeyStatusFirestore") : t("aiKeyStatusEnvFallback"); badge.classList.toggle("badge-success", hasKey); badge.classList.toggle("badge-neutral", !hasKey); } if (updatedEl) { const ts = state.aiSettings.updatedAt; updatedEl.textContent = ts ? `${t("lastUpdated")} ${formatDateTime(ts)}` : ""; } if (saveBtn) saveBtn.disabled = !state.aiSettingsDirty; } async function handleSaveAiSettings() { const model = ($("ai-cfg-model").value || "").trim(); const apiKey = ($("ai-cfg-api-key").value || "").trim(); const enabled = Boolean($("ai-cfg-enabled").checked); if (!/^[a-zA-Z0-9._-]{3,80}$/.test(model)) { showToast("Invalid Gemini model name.", true); return; } if (apiKey && (apiKey.length < 10 || apiKey.length > 256)) { showToast("Gemini API key looks invalid.", true); return; } try { await setDoc(doc(db, "aiSettings", "global"), { enabled, geminiApiKey: apiKey, model, updatedAt: serverTimestamp() }, { merge: true }); state.aiSettingsDirty = false; syncAiSettingsToUI(false); showToast(t("aiSavedSuccess")); } catch (err) { console.error("Save AI settings failed:", err); showToast(err.message || "Failed to save AI settings.", true); } } // ===== EVENT WIRING =====
 function bindEvents() {
   $("btn-google-signin").addEventListener("click", handleGoogleSignIn);
   $("btn-switch-account").addEventListener("click", handleSignOut);
@@ -1406,7 +1406,7 @@ function bindEvents() {
     }
   });
 
-  // Grant Pro Modal
+  // AI Smart Block settings form const aiForm = $("ai-settings-form"); if (aiForm) { aiForm.addEventListener("submit", (e) => { e.preventDefault(); handleSaveAiSettings(); }); } const aiEnabledEl = $("ai-cfg-enabled"); if (aiEnabledEl) aiEnabledEl.addEventListener("change", () => { state.aiSettingsDirty = true; syncAiSettingsToUI(true); }); const aiKeyEl = $("ai-cfg-api-key"); if (aiKeyEl) aiKeyEl.addEventListener("input", () => { state.aiSettingsDirty = true; syncAiSettingsToUI(true); }); const aiModelEl = $("ai-cfg-model"); if (aiModelEl) aiModelEl.addEventListener("input", () => { state.aiSettingsDirty = true; syncAiSettingsToUI(true); }); const aiToggleBtn = $("btn-toggle-ai-key"); if (aiToggleBtn) aiToggleBtn.addEventListener("click", () => { const keyEl = $("ai-cfg-api-key"); if (!keyEl) return; const showing = keyEl.type === "text"; keyEl.type = showing ? "password" : "text"; aiToggleBtn.textContent = showing ? t("showKey") : t("hideKey"); }); // Grant Pro Modal
   $("grant-presets").addEventListener("click", (e) => {
     const btn = e.target.closest(".preset-btn");
     if (!btn) return;
