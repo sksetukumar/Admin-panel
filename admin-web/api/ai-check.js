@@ -1,313 +1,217 @@
-const { getAdminDb, verifyBearerToken } = require("./_lib/firebaseAdmin");
-const OWNER_ADMIN_EMAIL = "setukumershaha6@gmail.com";
+// AI Smart Block — POST /api/ai-check
+//
+// Premium-only endpoint. The SafeShield app sends one candidate
+// { domain, title, snippet } and gets back whether Gemini thinks the
+// site should be blocked. Only those three fields are ever read;
+// full browsing history is never sent here.
+//
+// Gemini key lookup order: Firestore aiSettings/global, then the
+// server environment variable GEMINI_API_KEY. No key value is kept
+// in code.
+//
+// Decisions are cached per domain for 24 hours so a repeat check
+// does not call Gemini again. Any Gemini failure returns a safe
+// fallback ({ blocked: false, fallback: true }) so the app falls
+// back to its local blocklist instead of leaving blocking open.
 
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+"use strict";
+
+const { getAdminDb, verifyBearerToken } = require("./_lib/firebaseAdmin");
+
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const GEMINI_TIMEOUT_MS = 15000;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_CACHE_ENTRIES = 200;
 const MAX_DOMAIN_LENGTH = 253;
 const MAX_TEXT_LENGTH = 200;
-const GEMINI_TIMEOUT_MS = 15000;
+const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 
-const domainDecisionCache = new Map();
+const cache = new Map(); // domain -> { result, checkedAtMs }
+
+const CATEGORIES = ["safe", "adult", "gambling", "violence", "malware", "phishing", "other"];
+
+function fallbackResult() {
+  return { blocked: false, category: "unknown", confidence: 0, fallback: true, cached: false };
+}
+
+function cleanText(value) {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, MAX_TEXT_LENGTH);
+}
+
+function normalizeDomain(input) {
+  if (typeof input !== "string") return "";
+  let host = input.trim().toLowerCase();
+  host = host.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
+  host = host.replace(/^www\./, "");
+  host = host.split(/[\/?#@]/)[0];
+  host = host.replace(/:\d+$/, "");
+  host = host.replace(/^\[|\]$/g, "");
+  host = host.replace(/\.$/, "");
+  return host;
+}
 
 function isValidDomain(domain) {
-  return typeof domain === "string" && domain.length >= 1 && domain.length <= MAX_DOMAIN_LENGTH && /^[a-zA-Z0-9.-]+$/.test(domain);
+  if (!domain || domain.length > MAX_DOMAIN_LENGTH) return false;
+  return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(domain);
 }
 
-function toNumber(value, fallback) {
-  const num = Number(value);
-  return Number.isFinite(num) ? num : fallback;
-}
-
-function normalizeDomain(raw) {
-  let s = String(raw || "").trim().toLowerCase();
-  if (s.startsWith("http://")) s = s.slice(7);
-  if (s.startsWith("https://")) s = s.slice(8);
-  if (s.startsWith("www.")) s = s.slice(4);
-  const slashIndex = s.indexOf("/");
-  if (slashIndex !== -1) s = s.slice(0, slashIndex);
-  const atIndex = s.indexOf("@");
-  if (atIndex !== -1) s = s.slice(atIndex + 1);
-  const colonIndex = s.indexOf(":");
-  if (colonIndex !== -1) s = s.slice(0, colonIndex);
-  if (s.startsWith("[") && s.endsWith("]")) s = s.slice(1, -1);
-  if (s.endsWith(".")) s = s.slice(0, -1);
-  s = s.replace(/[^a-zA-Z0-9.-]/g, "");
-  if (!isValidDomain(s)) return "";
-  if (s.endsWith(".internal")) return "";
-  return s;
-}
-
-function sanitizeText(raw, maxLen) {
-  if (typeof raw !== "string") return "";
-  return raw
-    .replace(/[\u0000-\u001F\u007F]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, maxLen);
-}
-
-function getCachedDecision(domain) {
-  const entry = domainDecisionCache.get(domain);
-  if (!entry) return null;
-  if (Date.now() - entry.cachedAt > CACHE_TTL_MS) {
-    domainDecisionCache.delete(domain);
-    return null;
-  }
-  return entry;
-}
-
-function setCachedDecision(domain, decision, reason) {
-  if (domainDecisionCache.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = domainDecisionCache.keys().next().value;
-    if (oldestKey) domainDecisionCache.delete(oldestKey);
-  }
-  domainDecisionCache.set(domain, {
-    decision,
-    reason,
-    cachedAt: Date.now()
-  });
-}
-
-function tsToMillis(ts) {
-  if (!ts) return 0;
-  if (typeof ts.toMillis === "function") return ts.toMillis();
-  if (typeof ts.seconds === "number") return ts.seconds * 1000;
-  if (typeof ts === "number") return ts;
+function expiryToMillis(value) {
+  if (!value) return 0;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value.seconds === "number") return value.seconds * 1000;
+  if (typeof value === "number") return value;
   return 0;
 }
 
-async function resolveAiConfig(db) {
-  let firestoreKey = "";
-  let enabled = true;
-  let model = (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim();
+// Same Premium check as the admin panel's isUserPro(): a plan id plus
+// an expiry that is still in the future.
+function isPremiumUser(userData) {
+  if (!userData) return false;
+  return Boolean(userData.premiumPlanId) && expiryToMillis(userData.premiumExpiresAt) > Date.now();
+}
+
+function readCached(domain) {
+  const entry = cache.get(domain);
+  if (!entry) return null;
+  if (Date.now() - entry.checkedAtMs > CACHE_TTL_MS) {
+    cache.delete(domain);
+    return null;
+  }
+  return entry.result;
+}
+
+function storeCached(domain, result) {
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey) cache.delete(oldestKey);
+  }
+  cache.set(domain, { result, checkedAtMs: Date.now() });
+}
+
+async function readGeminiKey(db) {
   try {
-    const snap = await db.doc("aiSettings/global").get();
+    const snap = await db.collection("aiSettings").doc("global").get();
     if (snap.exists) {
       const data = snap.data() || {};
-
-      if (typeof data.enabled === "boolean") {
-        enabled = data.enabled;
-      }
-      if (typeof data.geminiApiKey === "string" && data.geminiApiKey.trim()) {
-        firestoreKey = data.geminiApiKey.trim();
-      } else if (typeof data.apiKey === "string" && data.apiKey.trim()) {
-        firestoreKey = data.apiKey.trim();
-      }
-      if (typeof data.model === "string" && /^[a-zA-Z0-9._-]{3,80}$/.test(data.model.trim())) {
-        model = data.model.trim();
-      }
+      const key = typeof data.geminiApiKey === "string" ? data.geminiApiKey.trim() : "";
+      if (key) return key;
     }
   } catch (err) {
-    console.error("ai-check: unable to read aiSettings/global from Firestore:", err?.message || err);
+    console.error("ai-check: could not read aiSettings/global:", err.message);
   }
-
-  const envKey = (process.env.GEMINI_API_KEY || "").trim();
-  const apiKey = firestoreKey || envKey;
-  const keySource = firestoreKey ? "firestore" : envKey ? "env" : "none";
-
-  return { enabled, apiKey, model, keySource };
+  return (process.env.GEMINI_API_KEY || "").trim();
 }
 
-function parseGeminiClassification(rawText) {
-  const cleaned = String(rawText || "")
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-
-  let parsed = null;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    const match = cleaned.match(/\{[\s\S]*\}/);
-    if (match) {
-      try {
-        parsed = JSON.parse(match[0]);
-      } catch {
-        parsed = null;
-      }
-    }
-  }
-
-  if (!parsed || typeof parsed !== "object") {
-    return null;
-  }
-
-  const rawDecision = String(parsed.decision || parsed.action || "").trim().toLowerCase();
-  if (rawDecision !== "block" && rawDecision !== "allow") {
-    return null;
-  }
-
-  const reason = sanitizeText(
-    typeof parsed.reason === "string" ? parsed.reason : "",
-    140
-  );
-
-  return {
-    decision: rawDecision,
-    reason: reason || (rawDecision === "block" ? "Adult or explicit 18+ site detected by AI" : "Safe general website")
-  };
-}
-
-async function callGemini(apiKey, model, domain, title, snippet) {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const body = {
-    contents: [
-      {
-        role: "user",
-        parts: [
-          {
-            text: `You are a SafeGuard Shield website safety classifier for a parental control app. Decide whether a website domain is an adult or explicit 18+ website or a safe general website. Respond with JSON only, in this exact form: {"decision": "block" or "allow", "reason": "short plain-language reason"}. Use "block" only when the website is clearly an adult, pornographic, or explicit sexual 18+ site. Otherwise use "allow". Be conservative: if the site is unclear, unknown, or a general website, use "allow".\n\nWebsite domain: ${domain}\nWebsite title: ${title || "Unknown"}\nWebsite description/snippet: ${snippet || "Not provided"}`
-          }
-        ]
-      }
-    ],
-    generationConfig: {
-      temperature: 0.1,
-      maxOutputTokens: 80,
-      responseMimeType: "application/json"
-    }
-  };
+async function askGemini(apiKey, domain, title, snippet) {
+  const prompt = [
+    "You are a website safety classifier for a family-protection app.",
+    "Decide whether the website below must be blocked for children.",
+    "Block it only when it is mainly adult/pornographic, gambling, violent, malware or phishing.",
+    "Otherwise allow it.",
+    "Answer with JSON only, no other text:",
+    '{"blocked": true or false, "category": "safe" | "adult" | "gambling" | "violence" | "malware" | "phishing" | "other", "confidence": 0.0 to 1.0}',
+    `Domain: ${domain}`,
+    `Title: ${title || "(none)"}`,
+    `Snippet: ${snippet || "(none)"}`,
+  ].join("\n");
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
   try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal
-    });
-
-    if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      throw new Error(`Gemini request failed with status ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ""}`);
-    }
-
-    const data = await response.json();
-    const candidate = data?.candidates?.[0];
-    const parts = candidate?.content?.parts || [];
-    return parts.map((part) => (typeof part?.text === "string" ? part.text : "")).join("");
+    const res = await fetch(
+      `${GEMINI_BASE_URL}/${encodeURIComponent(GEMINI_MODEL)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.1, maxOutputTokens: 80, responseMimeType: "application/json" },
+        }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+    const data = await res.json();
+    const text = (data?.candidates?.[0]?.content?.parts || [])
+      .map((part) => (typeof part.text === "string" ? part.text : ""))
+      .join("");
+    const parsed = JSON.parse(text);
+    const blocked = parsed.blocked === true;
+    const category = CATEGORIES.includes(parsed.category)
+      ? parsed.category
+      : blocked
+        ? "other"
+        : "safe";
+    let confidence = Number(parsed.confidence);
+    if (!Number.isFinite(confidence)) confidence = blocked ? 0.5 : 0.9;
+    confidence = Math.min(1, Math.max(0, confidence));
+    return { blocked, category, confidence, fallback: false, cached: false };
   } finally {
-    clearTimeout(timeoutId);
+    clearTimeout(timer);
   }
 }
 
-function isExpiredPremium(userData, nowMs) {
-  const end = userData ? userData.premiumEnd : null;
-  const endMs = tsToMillis(end);
-  if (!endMs) return false;
-  if (userData && userData.premiumStatus && userData.premiumStatus !== "active") return true;
-  return endMs < nowMs;
+function readBody(req) {
+  if (!req.body) return {};
+  if (typeof req.body === "object") return req.body;
+  if (typeof req.body === "string") {
+    try {
+      const parsed = JSON.parse(req.body);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
 }
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
     return res.status(405).json({ ok: false, error: "method_not_allowed" });
   }
 
-  let decoded;
   try {
-    decoded = await verifyBearerToken(req);
-  } catch (err) {
-    return res.status(401).json({ ok: false, error: "unauthorized", message: err?.message || "Invalid Firebase token" });
-  }
-
-  const db = getAdminDb();
-  const now = Date.now();
-  const body = req.body || {};
-  const domain = normalizeDomain(body.domain || body.url);
-  const title = sanitizeText(body.title || "", MAX_TEXT_LENGTH);
-  const snippet = sanitizeText(body.snippet || body.description || "", MAX_TEXT_LENGTH);
-
-  if (!domain) {
-    return res.status(400).json({ ok: false, error: "invalid_domain" });
-  }
-
-  let userSnap;
-  try {
-    userSnap = await db.doc(`users/${decoded.uid}`).get();
-  } catch (err) {
-    console.error("ai-check user read failed:", err?.message || err);
-    return res.status(500).json({ ok: false, error: "internal_error" });
-  }
-
-  const userData = userSnap.exists ? userSnap.data() || {} : null;
-  if (!userData || !userData.isPremium || isExpiredPremium(userData, now)) {
-    return res.status(403).json({ ok: false, error: "premium_required" });
-  }
-
-  if (userData.email && userData.email !== OWNER_ADMIN_EMAIL && userData.role !== "admin") {
-    return res.status(403).json({ ok: false, error: "forbidden" });
-  }
-
-  const cached = getCachedDecision(domain);
-  if (cached) {
-    return res.status(200).json({
-      ok: true,
-      decision: cached.decision,
-      reason: cached.reason,
-      cached: true,
-      fallback: false
-    });
-  }
-
-  try {
-    const aiConfig = await resolveAiConfig(db);
-    const aiSource = aiConfig.keySource;
-
-    if (!aiConfig.enabled) {
-      const allow = { decision: "allow", reason: "AI Smart Block is disabled; using local filter.", cached: false, fallback: true, fallbackReason: "AI_DISABLED" };
-      setCachedDecision(domain, allow.decision, allow.reason);
-      return res.status(200).json({ ok: true, ...allow });
+    const decoded = await verifyBearerToken(req);
+    if (!decoded || !decoded.uid) {
+      return res.status(401).json({ ok: false, error: "unauthorized" });
     }
 
-    if (!aiConfig.apiKey) {
-      const allow = { decision: "allow", reason: "AI Smart Block is not configured; using local filter.", cached: false, fallback: true, fallbackReason: "NO_API_KEY" };
-      setCachedDecision(domain, allow.decision, allow.reason);
-      return res.status(200).json({ ok: true, ...allow });
+    const body = readBody(req);
+    const domain = normalizeDomain(body.domain || body.url || "");
+    if (!isValidDomain(domain)) {
+      return res.status(400).json({ ok: false, error: "invalid_domain" });
+    }
+    const title = cleanText(body.title);
+    const snippet = cleanText(body.snippet);
+
+    const db = getAdminDb();
+    const userSnap = await db.collection("users").doc(decoded.uid).get();
+    if (!userSnap.exists || !isPremiumUser(userSnap.data())) {
+      return res.status(403).json({ ok: false, error: "premium_required" });
     }
 
-    let rawText = "";
+    const cached = readCached(domain);
+    if (cached) {
+      return res.status(200).json({ ...cached, cached: true });
+    }
+
+    const apiKey = await readGeminiKey(db);
+    if (!apiKey) {
+      return res.status(200).json(fallbackResult());
+    }
+
     try {
-      rawText = await callGemini(aiConfig.apiKey, aiConfig.model, domain, title, snippet);
+      const result = await askGemini(apiKey, domain, title, snippet);
+      storeCached(domain, result);
+      return res.status(200).json(result);
     } catch (err) {
-      console.error("ai-check Gemini request failed:", err?.message || err);
-      const allow = { decision: "allow", reason: "AI check unavailable; using local filter.", cached: false, fallback: true, fallbackReason: "GEMINI_ERROR" };
-      setCachedDecision(domain, allow.decision, allow.reason);
-      return res.status(200).json({ ok: true, ...allow });
+      console.error("ai-check: Gemini failed, safe fallback:", err.message);
+      return res.status(200).json(fallbackResult());
     }
-
-    const classification = parseGeminiClassification(rawText);
-    if (!classification) {
-      const allow = { decision: "allow", reason: "AI check unavailable; using local filter.", cached: false, fallback: true, fallbackReason: "PARSE_ERROR" };
-      setCachedDecision(domain, allow.decision, allow.reason);
-      return res.status(200).json({ ok: true, ...allow });
-    }
-
-    setCachedDecision(domain, classification.decision, classification.reason);
-
-    return res.status(200).json({
-      ok: true,
-      decision: classification.decision,
-      reason: classification.reason,
-      cached: false,
-      fallback: false
-    });
   } catch (err) {
-    console.error("ai-check error:", err?.message || err);
-    return res.status(200).json({
-      ok: true,
-      decision: "allow",
-      reason: "AI check unavailable; using local filter.",
-      cached: false,
-      fallback: true,
-      fallbackReason: "INTERNAL_FALLBACK"
-    });
+    console.error("ai-check: unexpected error, safe fallback:", err);
+    return res.status(200).json(fallbackResult());
   }
 };
