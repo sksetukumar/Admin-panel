@@ -1,0 +1,34 @@
+// Firestore security rules — SafeShield Admin Panel.
+//
+// NOTE: the rules actually enforced live are the ones deployed in
+// the Firebase console. This file records the rules kept in this
+// repo. Before deploying it with `firebase deploy --only
+// firestore:rules`, merge it with the collection rules already
+// deployed in the console: on its own it only opens the AI Smart
+// Block settings below, and every other collection stays denied
+// by default.
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // The single verified owner admin, the same address the admin
+    // panel enforces in code (OWNER_ADMIN_EMAIL).
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == "setukumershaha6@gmail.com";
+    }
+
+    // AI Smart Block: the Gemini API key lives in aiSettings/global.
+    // Only the verified admin may read or write it. No other user
+    // can read it — the key is never sent to the app or to
+    // regular users.
+    match /aiSettings/{settingId} {
+      allow read, write: if isAdmin();
+    }
+  }
+}
