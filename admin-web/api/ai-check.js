@@ -18,7 +18,7 @@
 
 const { getAdminDb, verifyBearerToken } = require("./_lib/firebaseAdmin");
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const GEMINI_TIMEOUT_MS = 15000;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_CACHE_ENTRIES = 200;
@@ -126,7 +126,7 @@ async function askGemini(apiKey, domain, title, snippet) {
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.1, maxOutputTokens: 80, responseMimeType: "application/json" },
+          generationConfig: { maxOutputTokens: 80, responseMimeType: "application/json" },
         }),
         signal: controller.signal,
       }
