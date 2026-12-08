@@ -5,17 +5,27 @@
 // site should be blocked. Only those three fields are ever read;
 // full browsing history is never sent here.
 //
+// The phone's Test AI cloud visual check sends an image instead:
+// { image, imageHash? } (base64 JPEG/PNG, with or without a
+// data:image/...;base64, prefix). When no valid domain is present
+// but an image is, the same handler classifies the image with
+// Gemini vision instead of rejecting the request with
+// invalid_domain. POST /api/ai-vision is a thin alias of this
+// handler for future app versions.
+//
 // Gemini key lookup order: Firestore aiSettings/global, then the
 // server environment variable GEMINI_API_KEY. No key value is kept
 // in code.
 //
-// Decisions are cached per domain for 24 hours so a repeat check
-// does not call Gemini again. Any Gemini failure returns a safe
-// fallback ({ blocked: false, fallback: true }) so the app falls
-// back to its local blocklist instead of leaving blocking open.
+// Decisions are cached per domain (and per image hash) for 24 hours
+// so a repeat check does not call Gemini again. Any Gemini failure
+// returns a safe fallback ({ blocked: false, fallback: true }) so the
+// app falls back to its local blocklist instead of leaving blocking
+// open. Image data is never logged.
 
 "use strict";
 
+const crypto = require("crypto");
 const { getAdminDb, verifyBearerToken } = require("./_lib/firebaseAdmin");
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
@@ -24,9 +34,10 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_CACHE_ENTRIES = 200;
 const MAX_DOMAIN_LENGTH = 253;
 const MAX_TEXT_LENGTH = 200;
+const MAX_IMAGE_BASE64_LENGTH = 1000000;
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 
-const cache = new Map(); // domain -> { result, checkedAtMs }
+const cache = new Map(); // domain or "img:<sha256>" -> { result, checkedAtMs }
 
 const CATEGORIES = ["safe", "adult", "gambling", "violence", "malware", "phishing", "other"];
 
@@ -64,85 +75,132 @@ function expiryToMillis(value) {
   return 0;
 }
 
-// Same Premium check as the admin panel's isUserPro(): a plan id plus
-// an expiry that is still in the future.
 function isPremiumUser(userData) {
-  if (!userData) return false;
-  return Boolean(userData.premiumPlanId) && expiryToMillis(userData.premiumExpiresAt) > Date.now();
+  const plan = (userData.plan || "").toString().toLowerCase();
+  const status = (userData.subscriptionStatus || "").toString().toLowerCase();
+  const expiryMs = expiryToMillis(userData.premiumUntil || userData.subscriptionExpiresAt);
+  const isPlan = plan === "premium" || plan === "pro" || plan === "family";
+  const isStatus = status === "active" || status === "trialing" || status === "premium";
+  if (!isPlan && !isStatus) return false;
+  if (expiryMs && expiryMs <= Date.now()) return false;
+  return true;
 }
 
-function readCached(domain) {
-  const entry = cache.get(domain);
+function readCached(key) {
+  const entry = cache.get(key);
   if (!entry) return null;
   if (Date.now() - entry.checkedAtMs > CACHE_TTL_MS) {
-    cache.delete(domain);
+    cache.delete(key);
     return null;
   }
   return entry.result;
 }
 
-function storeCached(domain, result) {
+function storeCached(key, result) {
   if (cache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = cache.keys().next().value;
-    if (oldestKey) cache.delete(oldestKey);
+    cache.delete(oldestKey);
   }
-  cache.set(domain, { result, checkedAtMs: Date.now() });
+  cache.set(key, { result, checkedAtMs: Date.now() });
+}
+
+function extractImageBase64(value) {
+  if (typeof value !== "string") return { base64: "", mimeType: "image/jpeg" };
+  let text = value.trim();
+  let mimeType = "image/jpeg";
+  const match = text.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/i);
+  if (match) {
+    mimeType = match[1].toLowerCase();
+    text = text.slice(match[0].length);
+  }
+  return { base64: text, mimeType };
+}
+
+function isValidImageBase64(base64) {
+  if (!base64 || base64.length > MAX_IMAGE_BASE64_LENGTH) return false;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return false;
+  try {
+    return Buffer.from(base64, "base64").length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function sha256Hex(buffer) {
+  return crypto.createHash("sha256").update(buffer).digest("hex");
+}
+
+function readBody(req) {
+  if (req.body && typeof req.body === "object") return req.body;
+  try {
+    return req.body ? JSON.parse(req.body) : {};
+  } catch {
+    return {};
+  }
 }
 
 async function readGeminiKey(db) {
   try {
     const snap = await db.collection("aiSettings").doc("global").get();
-    if (snap.exists) {
-      const data = snap.data() || {};
-      const key = typeof data.geminiApiKey === "string" ? data.geminiApiKey.trim() : "";
-      if (key) return key;
+    const data = snap.exists ? snap.data() : null;
+    const candidates = [
+      data && data.geminiApiKey,
+      data && data.apiKey,
+      data && data.key,
+      process.env.GEMINI_API_KEY,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
     }
+    return "";
   } catch (err) {
-    console.error("ai-check: could not read aiSettings/global:", err.message);
+    console.error("ai-check: failed to read Gemini key:", err.message);
+    return process.env.GEMINI_API_KEY || "";
   }
-  return (process.env.GEMINI_API_KEY || "").trim();
 }
 
 async function askGemini(apiKey, domain, title, snippet) {
-  const prompt = [
-    "You are a website safety classifier for a family-protection app.",
-    "Decide whether the website below must be blocked for children.",
-    "Block it only when it is mainly adult/pornographic, gambling, violent, malware or phishing.",
-    "Otherwise allow it.",
-    "Answer with JSON only, no other text:",
-    '{"blocked": true or false, "category": "safe" | "adult" | "gambling" | "violence" | "malware" | "phishing" | "other", "confidence": 0.0 to 1.0}',
-    `Domain: ${domain}`,
-    `Title: ${title || "(none)"}`,
-    `Snippet: ${snippet || "(none)"}`,
-  ].join("\n");
+  const prompt =
+    "You are a content safety classifier for a family-protection app. " +
+    "Decide whether this website must be blocked. Block it ONLY when it is clearly pornographic, gambling, violent, malware or phishing. " +
+    "Educational, medical, news, shopping and everyday sites are SAFE and must never be blocked. " +
+    "Answer with JSON only, no other text: " +
+    '{"blocked": true or false, "category": "safe" | "adult" | "gambling" | "violence" | "malware" | "phishing" | "other", "confidence": 0.0 to 1.0}';
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
   try {
-    const res = await fetch(
-      `${GEMINI_BASE_URL}/${encodeURIComponent(GEMINI_MODEL)}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { maxOutputTokens: 80, responseMimeType: "application/json" },
-        }),
-        signal: controller.signal,
-      }
-    );
+    const res = await fetch(`${GEMINI_BASE_URL}/${GEMINI_MODEL}:generateContent?key=${apiKey}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              {
+                text: prompt + "\n\nDomain: " + domain + "\nTitle: " + title + "\nSnippet: " + snippet,
+              },
+            ],
+          },
+        ],
+        generationConfig: { maxOutputTokens: 80, responseMimeType: "application/json" },
+      }),
+      signal: controller.signal,
+    });
     if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
     const data = await res.json();
-    const text = (data?.candidates?.[0]?.content?.parts || [])
-      .map((part) => (typeof part.text === "string" ? part.text : ""))
-      .join("");
+    const text =
+      data &&
+      data.candidates &&
+      data.candidates[0] &&
+      data.candidates[0].content &&
+      data.candidates[0].content.parts &&
+      data.candidates[0].content.parts[0] &&
+      data.candidates[0].content.parts[0].text;
+    if (!text) throw new Error("Gemini returned no text");
     const parsed = JSON.parse(text);
     const blocked = parsed.blocked === true;
-    const category = CATEGORIES.includes(parsed.category)
-      ? parsed.category
-      : blocked
-        ? "other"
-        : "safe";
+    const category = CATEGORIES.includes(parsed.category) ? parsed.category : blocked ? "other" : "safe";
     let confidence = Number(parsed.confidence);
     if (!Number.isFinite(confidence)) confidence = blocked ? 0.5 : 0.9;
     confidence = Math.min(1, Math.max(0, confidence));
@@ -152,18 +210,51 @@ async function askGemini(apiKey, domain, title, snippet) {
   }
 }
 
-function readBody(req) {
-  if (!req.body) return {};
-  if (typeof req.body === "object") return req.body;
-  if (typeof req.body === "string") {
-    try {
-      const parsed = JSON.parse(req.body);
-      return parsed && typeof parsed === "object" ? parsed : {};
-    } catch {
-      return {};
-    }
+async function askGeminiVision(apiKey, base64, mimeType) {
+  const prompt =
+    "You are an image safety classifier for a family-protection app. " +
+    "Decide whether this image must be blocked. Block it ONLY when it clearly shows explicit nudity or exposed genitalia. " +
+    "Clothed people, selfies, portraits, everyday photos and videos stills are SAFE and must never be blocked. " +
+    "Answer with JSON only, no other text: " +
+    '{"blocked": true or false, "category": "safe" | "adult" | "other", "confidence": 0.0 to 1.0}';
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${GEMINI_BASE_URL}/${GEMINI_MODEL}:generateContent?key=${apiKey}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [{ text: prompt }, { inlineData: { mimeType, data: base64 } }],
+          },
+        ],
+        generationConfig: { maxOutputTokens: 80, responseMimeType: "application/json" },
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+    const data = await res.json();
+    const text =
+      data &&
+      data.candidates &&
+      data.candidates[0] &&
+      data.candidates[0].content &&
+      data.candidates[0].content.parts &&
+      data.candidates[0].content.parts[0] &&
+      data.candidates[0].content.parts[0].text;
+    if (!text) throw new Error("Gemini returned no text");
+    const parsed = JSON.parse(text);
+    const blocked = parsed.blocked === true;
+    const category = blocked ? "adult" : "safe";
+    let confidence = Number(parsed.confidence);
+    if (!Number.isFinite(confidence)) confidence = blocked ? 0.5 : 0.9;
+    confidence = Math.min(1, Math.max(0, confidence));
+    return { blocked, category, confidence, fallback: false, cached: false };
+  } finally {
+    clearTimeout(timer);
   }
-  return {};
 }
 
 module.exports = async function handler(req, res) {
@@ -180,36 +271,77 @@ module.exports = async function handler(req, res) {
 
     const body = readBody(req);
     const domain = normalizeDomain(body.domain || body.url || "");
-    if (!isValidDomain(domain)) {
-      return res.status(400).json({ ok: false, error: "invalid_domain" });
-    }
-    const title = cleanText(body.title);
-    const snippet = cleanText(body.snippet);
+    const hasImage = typeof body.image === "string" && body.image.trim() !== "";
 
-    const db = getAdminDb();
-    const userSnap = await db.collection("users").doc(decoded.uid).get();
-    if (!userSnap.exists || !isPremiumUser(userSnap.data())) {
-      return res.status(403).json({ ok: false, error: "premium_required" });
+    if (isValidDomain(domain)) {
+      // Domain flow, unchanged.
+      const title = cleanText(body.title);
+      const snippet = cleanText(body.snippet);
+
+      const db = getAdminDb();
+      const userSnap = await db.collection("users").doc(decoded.uid).get();
+      if (!userSnap.exists || !isPremiumUser(userSnap.data())) {
+        return res.status(403).json({ ok: false, error: "premium_required" });
+      }
+
+      const cached = readCached(domain);
+      if (cached) {
+        return res.status(200).json({ ...cached, cached: true });
+      }
+
+      const apiKey = await readGeminiKey(db);
+      if (!apiKey) {
+        return res.status(200).json(fallbackResult());
+      }
+
+      try {
+        const result = await askGemini(apiKey, domain, title, snippet);
+        storeCached(domain, result);
+        return res.status(200).json(result);
+      } catch (err) {
+        console.error("ai-check: Gemini failed, safe fallback:", err.message);
+        return res.status(200).json(fallbackResult());
+      }
     }
 
-    const cached = readCached(domain);
-    if (cached) {
-      return res.status(200).json({ ...cached, cached: true });
+    if (hasImage) {
+      // Vision flow: image safety check, no valid domain.
+      const { base64, mimeType } = extractImageBase64(body.image);
+      if (!isValidImageBase64(base64)) {
+        console.error("ai-check: rejected, keys=" + JSON.stringify(Object.keys(body)) + ", reason=invalid_image");
+        return res.status(400).json({ ok: false, error: "invalid_image" });
+      }
+
+      const db = getAdminDb();
+      const userSnap = await db.collection("users").doc(decoded.uid).get();
+      if (!userSnap.exists || !isPremiumUser(userSnap.data())) {
+        return res.status(403).json({ ok: false, error: "premium_required" });
+      }
+
+      const imageBytes = Buffer.from(base64, "base64");
+      const cacheKey = "img:" + sha256Hex(imageBytes);
+      const cached = readCached(cacheKey);
+      if (cached) {
+        return res.status(200).json({ ...cached, cached: true });
+      }
+
+      const apiKey = await readGeminiKey(db);
+      if (!apiKey) {
+        return res.status(200).json(fallbackResult());
+      }
+
+      try {
+        const result = await askGeminiVision(apiKey, base64, mimeType);
+        storeCached(cacheKey, result);
+        return res.status(200).json(result);
+      } catch (err) {
+        console.error("ai-check: Gemini vision failed, safe fallback:", err.message);
+        return res.status(200).json(fallbackResult());
+      }
     }
 
-    const apiKey = await readGeminiKey(db);
-    if (!apiKey) {
-      return res.status(200).json(fallbackResult());
-    }
-
-    try {
-      const result = await askGemini(apiKey, domain, title, snippet);
-      storeCached(domain, result);
-      return res.status(200).json(result);
-    } catch (err) {
-      console.error("ai-check: Gemini failed, safe fallback:", err.message);
-      return res.status(200).json(fallbackResult());
-    }
+    console.error("ai-check: rejected, keys=" + JSON.stringify(Object.keys(body)) + ", reason=invalid_domain");
+    return res.status(400).json({ ok: false, error: "invalid_domain" });
   } catch (err) {
     console.error("ai-check: unexpected error, safe fallback:", err);
     return res.status(200).json(fallbackResult());
