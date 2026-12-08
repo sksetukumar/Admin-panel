@@ -260,7 +260,7 @@ module.exports = async function handler(req, res) {
 
     const body = readBody(req);
     const domain = normalizeDomain(body.domain || body.url || "");
-    const hasImage = typeof body.image === "string" && body.image.trim() !== "";
+    const imageInput = [body.image, body.imageBase64, body.imageData, body.base64].find((value) => typeof value === "string" && value.trim() !== "") || ""; const hasImage = imageInput !== "";
 
     if (isValidDomain(domain)) {
       // Domain flow, unchanged.
@@ -295,7 +295,7 @@ module.exports = async function handler(req, res) {
 
     if (hasImage) {
       // Vision flow: image safety check, no valid domain.
-      const { base64, mimeType } = extractImageBase64(body.image);
+      const { base64, mimeType } = extractImageBase64(imageInput);
       if (!isValidImageBase64(base64)) {
         console.error("ai-check: rejected, keys=" + JSON.stringify(Object.keys(body)) + ", reason=invalid_image");
         return res.status(400).json({ ok: false, error: "invalid_image" });
@@ -308,7 +308,7 @@ module.exports = async function handler(req, res) {
       }
 
       const imageBytes = Buffer.from(base64, "base64");
-      const cacheKey = "img:" + sha256Hex(imageBytes);
+      const providedHash = [body.frameHash, body.imageHash].find((value) => typeof value === "string" && value.trim() !== "") || ""; const cacheKey = "img:" + (providedHash ? providedHash.trim() : sha256Hex(imageBytes));
       const cached = readCached(cacheKey);
       if (cached) {
         return res.status(200).json({ ...cached, cached: true });
