@@ -75,15 +75,11 @@ function expiryToMillis(value) {
   return 0;
 }
 
+// Same Premium check as the admin panel's isUserPro(): a plan id plus
+// an expiry that is still in the future.
 function isPremiumUser(userData) {
-  const plan = (userData.plan || "").toString().toLowerCase();
-  const status = (userData.subscriptionStatus || "").toString().toLowerCase();
-  const expiryMs = expiryToMillis(userData.premiumUntil || userData.subscriptionExpiresAt);
-  const isPlan = plan === "premium" || plan === "pro" || plan === "family";
-  const isStatus = status === "active" || status === "trialing" || status === "premium";
-  if (!isPlan && !isStatus) return false;
-  if (expiryMs && expiryMs <= Date.now()) return false;
-  return true;
+  if (!userData) return false;
+  return Boolean(userData.premiumPlanId) && expiryToMillis(userData.premiumExpiresAt) > Date.now();
 }
 
 function readCached(key) {
@@ -99,7 +95,7 @@ function readCached(key) {
 function storeCached(key, result) {
   if (cache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = cache.keys().next().value;
-    cache.delete(oldestKey);
+    if (oldestKey) cache.delete(oldestKey);
   }
   cache.set(key, { result, checkedAtMs: Date.now() });
 }
@@ -130,77 +126,61 @@ function sha256Hex(buffer) {
   return crypto.createHash("sha256").update(buffer).digest("hex");
 }
 
-function readBody(req) {
-  if (req.body && typeof req.body === "object") return req.body;
-  try {
-    return req.body ? JSON.parse(req.body) : {};
-  } catch {
-    return {};
-  }
-}
-
 async function readGeminiKey(db) {
   try {
     const snap = await db.collection("aiSettings").doc("global").get();
-    const data = snap.exists ? snap.data() : null;
-    const candidates = [
-      data && data.geminiApiKey,
-      data && data.apiKey,
-      data && data.key,
-      process.env.GEMINI_API_KEY,
-    ];
-    for (const candidate of candidates) {
-      if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+    if (snap.exists) {
+      const data = snap.data() || {};
+      const key = typeof data.geminiApiKey === "string" ? data.geminiApiKey.trim() : "";
+      if (key) return key;
     }
-    return "";
   } catch (err) {
-    console.error("ai-check: failed to read Gemini key:", err.message);
-    return process.env.GEMINI_API_KEY || "";
+    console.error("ai-check: could not read aiSettings/global:", err.message);
   }
+  return (process.env.GEMINI_API_KEY || "").trim();
 }
 
 async function askGemini(apiKey, domain, title, snippet) {
-  const prompt =
-    "You are a content safety classifier for a family-protection app. " +
-    "Decide whether this website must be blocked. Block it ONLY when it is clearly pornographic, gambling, violent, malware or phishing. " +
-    "Educational, medical, news, shopping and everyday sites are SAFE and must never be blocked. " +
-    "Answer with JSON only, no other text: " +
-    '{"blocked": true or false, "category": "safe" | "adult" | "gambling" | "violence" | "malware" | "phishing" | "other", "confidence": 0.0 to 1.0}';
+  const prompt = [
+    "You are a website safety classifier for a family-protection app.",
+    "Decide whether the website below must be blocked for children.",
+    "Block it only when it is mainly adult/pornographic, gambling, violent, malware or phishing.",
+    "Otherwise allow it.",
+    "Answer with JSON only, no other text:",
+    '{"blocked": true or false, "category": "safe" | "adult" | "gambling" | "violence" | "malware" | "phishing" | "other", "confidence": 0.0 to 1.0}',
+    `Domain: ${domain}`,
+    `Title: ${title || "(none)"}`,
+    `Snippet: ${snippet || "(none)"}`,
+  ].join("\n");
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
   try {
-    const res = await fetch(`${GEMINI_BASE_URL}/${GEMINI_MODEL}:generateContent?key=${apiKey}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              {
-                text: prompt + "\n\nDomain: " + domain + "\nTitle: " + title + "\nSnippet: " + snippet,
-              },
-            ],
-          },
-        ],
-        generationConfig: { maxOutputTokens: 80, responseMimeType: "application/json" },
-      }),
-      signal: controller.signal,
-    });
+    const res = await fetch(
+      `${GEMINI_BASE_URL}/${encodeURIComponent(GEMINI_MODEL)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { maxOutputTokens: 80, responseMimeType: "application/json" },
+        }),
+        signal: controller.signal,
+      }
+    );
     if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
     const data = await res.json();
-    const text =
-      data &&
-      data.candidates &&
-      data.candidates[0] &&
-      data.candidates[0].content &&
-      data.candidates[0].content.parts &&
-      data.candidates[0].content.parts[0] &&
-      data.candidates[0].content.parts[0].text;
+    const text = (data?.candidates?.[0]?.content?.parts || [])
+      .map((part) => (typeof part.text === "string" ? part.text : ""))
+      .join("");
     if (!text) throw new Error("Gemini returned no text");
     const parsed = JSON.parse(text);
     const blocked = parsed.blocked === true;
-    const category = CATEGORIES.includes(parsed.category) ? parsed.category : blocked ? "other" : "safe";
+    const category = CATEGORIES.includes(parsed.category)
+      ? parsed.category
+      : blocked
+      ? "other"
+      : "safe";
     let confidence = Number(parsed.confidence);
     if (!Number.isFinite(confidence)) confidence = blocked ? 0.5 : 0.9;
     confidence = Math.min(1, Math.max(0, confidence));
@@ -211,39 +191,34 @@ async function askGemini(apiKey, domain, title, snippet) {
 }
 
 async function askGeminiVision(apiKey, base64, mimeType) {
-  const prompt =
-    "You are an image safety classifier for a family-protection app. " +
-    "Decide whether this image must be blocked. Block it ONLY when it clearly shows explicit nudity or exposed genitalia. " +
-    "Clothed people, selfies, portraits, everyday photos and videos stills are SAFE and must never be blocked. " +
-    "Answer with JSON only, no other text: " +
-    '{"blocked": true or false, "category": "safe" | "adult" | "other", "confidence": 0.0 to 1.0}';
+  const prompt = [
+    "You are an image safety classifier for a family-protection app.",
+    "Decide whether this image must be blocked. Block it ONLY when it clearly shows explicit nudity or exposed genitalia.",
+    "Clothed people, selfies, portraits, everyday photos and videos stills are SAFE and must never be blocked.",
+    "Answer with JSON only, no other text:",
+    '{"blocked": true or false, "category": "safe" | "adult" | "other", "confidence": 0.0 to 1.0}',
+  ].join(" ");
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
   try {
-    const res = await fetch(`${GEMINI_BASE_URL}/${GEMINI_MODEL}:generateContent?key=${apiKey}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [{ text: prompt }, { inlineData: { mimeType, data: base64 } }],
-          },
-        ],
-        generationConfig: { maxOutputTokens: 80, responseMimeType: "application/json" },
-      }),
-      signal: controller.signal,
-    });
+    const res = await fetch(
+      `${GEMINI_BASE_URL}/${encodeURIComponent(GEMINI_MODEL)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType, data: base64 } }] }],
+          generationConfig: { maxOutputTokens: 80, responseMimeType: "application/json" },
+        }),
+        signal: controller.signal,
+      }
+    );
     if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
     const data = await res.json();
-    const text =
-      data &&
-      data.candidates &&
-      data.candidates[0] &&
-      data.candidates[0].content &&
-      data.candidates[0].content.parts &&
-      data.candidates[0].content.parts[0] &&
-      data.candidates[0].content.parts[0].text;
+    const text = (data?.candidates?.[0]?.content?.parts || [])
+      .map((part) => (typeof part.text === "string" ? part.text : ""))
+      .join("");
     if (!text) throw new Error("Gemini returned no text");
     const parsed = JSON.parse(text);
     const blocked = parsed.blocked === true;
@@ -255,6 +230,20 @@ async function askGeminiVision(apiKey, base64, mimeType) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function readBody(req) {
+  if (!req.body) return {};
+  if (typeof req.body === "object") return req.body;
+  if (typeof req.body === "string") {
+    try {
+      const parsed = JSON.parse(req.body);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
 }
 
 module.exports = async function handler(req, res) {
